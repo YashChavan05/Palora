@@ -11,7 +11,7 @@ const Section = ({ title, children }: { title: string; children: ReactNode }) =>
   <section className="card-3d rounded-2xl p-5 space-y-4"><h2 className="font-semibold">{title}</h2>{children}</section>
 );
 const Row = ({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) => (
-  <div className="flex items-center justify-between gap-4">
+  <div role="group" aria-label={label} className="flex items-center justify-between gap-4">
     <div><p className="text-sm">{label}</p>{hint && <p className="text-xs text-muted-foreground">{hint}</p>}</div>{children}
   </div>
 );

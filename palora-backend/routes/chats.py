@@ -1,5 +1,7 @@
 import json
 import logging
+import queue
+import threading
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -11,7 +13,7 @@ from core.security import get_current_user
 from core.utils import as_utc, public, utcnow
 from database import get_db
 from routes.companions import owned as owned_companion
-from services import conversation, llm, voice
+from services import background, conversation, llm, voice
 
 router = APIRouter()
 log = logging.getLogger("palora.chats")
@@ -108,26 +110,44 @@ def send_message(chat_id: str, body: MessageIn, user=Depends(get_current_user), 
     companion = owned_companion(db, user, chat["companion_id"])
     turn = conversation.prepare_turn(db, user=user, companion=companion, chat=chat, text=body.content)
 
-    def gen():
-        yield _event({"type": "start", "user_message": public(turn.user_message), "emotion": turn.emotion,
-                      "memories_used": [{"id": m["_id"], "content": m["content"]} for m in turn.memories]})
+    q: queue.Queue = queue.Queue()
+
+    def produce():
+        """Runs independently of the HTTP connection: the reply is finished, saved and learned from even if the
+        user leaves the page mid-stream."""
         parts: list[str] = []
         finished = False
         try:
             for delta in llm.stream(turn.messages):
                 parts.append(delta)
-                yield _event({"type": "delta", "text": delta})
+                q.put(("delta", delta))
             finished = True
-        except llm.LLMError:
-            log.warning("Reply generation failed for chat %s", chat_id)
-        finally:
-            # Save whatever was produced, even if the client disconnected mid-stream.
+        except Exception:
+            log.warning("Reply generation failed for chat %s", chat_id, exc_info=True)
+        msg = None
+        try:
             msg = conversation.finalize_turn(db, turn, "".join(parts), interrupted=not finished)
-        if msg:
-            yield _event({"type": "done", "message": public(msg)})
-        else:
-            yield _event({"type": "error", "detail": "I couldn't reply just now. Please try again in a moment."})
+        except Exception:
+            log.exception("Saving reply failed for chat %s", chat_id)
+        finally:
+            q.put(("end", msg))
 
+    def gen():
+        yield _event({"type": "start", "user_message": public(turn.user_message), "emotion": turn.emotion,
+                      "memories_used": [{"id": m["_id"], "content": m["content"]} for m in turn.memories]})
+        while True:
+            kind, value = q.get()
+            if kind == "delta":
+                yield _event({"type": "delta", "text": value})
+                continue
+            yield (_event({"type": "done", "message": public(value)}) if value else
+                   _event({"type": "error", "detail": "I couldn't reply just now. Please try again in a moment."}))
+            return
+
+    if background.INLINE:
+        produce()
+    else:
+        threading.Thread(target=produce, daemon=True, name=f"reply-{chat_id[:8]}").start()
     return StreamingResponse(gen(), media_type="application/x-ndjson", headers={"X-Accel-Buffering": "no"})
 
 
@@ -150,9 +170,12 @@ def greeting(chat_id: str, user=Depends(get_current_user), db=Depends(get_db)):
             "together, an open thread or something coming up for them. 1-2 sentences."))
     try:
         msg = conversation.generate_proactive(db, user=user, companion=companion, task=task,
-                                              query="recent life updates", kind="greeting", chat=chat)
+                                              query="recent life updates", kind="greeting", chat=chat,
+                                              only_if_count=claimed.get("message_count", 0))
     except (llm.LLMError, conversation.ChatGone):
         db.chats.update_one({"_id": chat["_id"]}, {"$set": {"greeting_at": None}})
+        return {"message": None}
+    if msg is None:  # the user started talking while the greeting was being written
         return {"message": None}
     return {"message": public({k: v for k, v in msg.items() if k != "_chat"})}
 

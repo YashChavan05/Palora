@@ -72,7 +72,7 @@ uvicorn main:app --reload --port 8000
 | `SECRET_KEY` | ✅ | 32+ random chars in production |
 | `MONGO_URI`, `MONGO_DB` | ✅ | e.g. `mongodb://localhost:27017`, `palora` |
 | `GROQ_API_KEY` | ✅ | chat, extraction, speech-to-text |
-| `ELEVENLABS_API_KEY` | for voice | starts with `sk_` |
+| `ELEVENLABS_API_KEY` | for voice | starts with `sk_`; enable the **voices_write** permission for voice cloning |
 | `ALLOWED_ORIGINS` | prod | comma-separated frontend URLs |
 | `CRON_SECRET` | prod | protects `/internal/tick` and `/internal/metrics` |
 | `ENABLE_WORKER` | optional | in-process scheduler (default on) |
@@ -98,7 +98,8 @@ cd palora-backend; .venv\Scripts\python -m pytest -q          # API, memory, pro
 .venv\Scripts\python evals\eval_memory_retrieval.py            # retrieval recall@6
 .venv\Scripts\python evals\eval_response_quality.py            # LLM-judged reply quality (needs GROQ key)
 cd ..; npx vitest run                                          # frontend unit tests
-npx playwright install chromium; npm run test:e2e              # browser e2e (backend must be running)
+$env:E2E_CHANNEL="msedge"; npm run test:e2e                   # browser e2e in installed Edge (backend must be running)
+$env:E2E_PUSH=1; npm run test:e2e                              # + real Web Push round trip
 ```
 
 ## 🗃️ Data migrations

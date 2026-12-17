@@ -24,7 +24,7 @@ const input = "input-3d w-full rounded-lg px-3 py-2 text-sm";
 
 function ListInput({ value, onChange, placeholder }: { value: string[]; onChange: (v: string[]) => void; placeholder: string }) {
   const [text, setText] = useState(value.join(", "));
-  useEffect(() => setText(value.join(", ")), [value]);
+  useEffect(() => { setText(value.join(", ")); }, [value]);
   return <input className={input} value={text} placeholder={placeholder} onChange={(e) => setText(e.target.value)}
     onBlur={() => onChange(text.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 12))} />;
 }
@@ -81,6 +81,7 @@ export default function CompanionEditor() {
       }
       qc.invalidateQueries({ queryKey: ["companions"] });
       toast.success(editing ? "Saved" : `${c.name} is ready`);
+      if (c.voice_warning) toast.warning(c.voice_warning, { duration: 10000 });
       if (editing) navigate("/companions");
       else navigate(`/chat?id=${(await api.openChat(c.id)).id}`);
     } catch (e) {

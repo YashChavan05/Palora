@@ -188,8 +188,9 @@ def post_process(db, *, user_id: str, companion_id: str, chat_id: str, user_mess
 
 
 def generate_proactive(db, *, user: dict, companion: dict, task: str, query: str, kind: str,
-                       chat: dict | None = None) -> dict:
-    """Write and store a companion-initiated message. Raises llm.LLMError on failure."""
+                       chat: dict | None = None, only_if_count: int | None = None) -> dict | None:
+    """Write and store a companion-initiated message. Raises llm.LLMError on failure.
+    With only_if_count, returns None (stores nothing) if new messages arrived while writing."""
     chat = chat or get_or_create_chat(db, user["_id"], companion["_id"])
     now = utcnow()
     memories = memory_engine.retrieve(db, user_id=user["_id"], companion_id=companion["_id"], query=query,
@@ -197,4 +198,6 @@ def generate_proactive(db, *, user: dict, companion: dict, task: str, query: str
     messages = context_builder.build(db, user=user, companion=companion, chat=chat, mode="proactive",
                                      memories=memories, task=task, now=now)
     text = llm.chat(messages, temperature=0.85, max_tokens=250)
+    if only_if_count is not None and (db.chats.find_one({"_id": chat["_id"]}) or {}).get("message_count", 0) != only_if_count:
+        return None
     return add_message(db, chat, "assistant", text, kind=kind, now=now) | {"_chat": chat}

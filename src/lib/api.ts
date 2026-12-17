@@ -64,7 +64,7 @@ export interface CompanionInput {
   language: string; voice_settings: VoiceSettings;
 }
 export interface Companion extends CompanionInput {
-  id: string; has_voice: boolean; memory_count: number; chat_count: number; created_at: string;
+  id: string; has_voice: boolean; voice_warning?: string | null; memory_count: number; chat_count: number; created_at: string;
   relationship_summary: string | null; open_threads: string[]; learned_preferences: { key: string; value: string }[];
   last_user_message_at: string | null;
 }

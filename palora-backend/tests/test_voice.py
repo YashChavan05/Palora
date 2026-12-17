@@ -62,3 +62,18 @@ def test_voice_websocket_rejects_bad_token(client):
     with client.websocket_connect("/voice/ws") as ws:
         ws.send_json({"type": "auth", "token": "bad", "companion_id": "x"})
         assert ws.receive_json()["fatal"] is True
+
+
+def test_companion_created_with_default_voice_when_cloning_fails(client, monkeypatch):
+    from conftest import signup
+    from services import voice
+
+    monkeypatch.setattr(voice, "to_wav16k", lambda data, suffix: b"wav")
+    monkeypatch.setattr(voice, "prosody", lambda wav, dur=None: {})
+
+    def deny(*a, **k):
+        raise voice.VoiceError("Voice cloning isn't enabled on the voice service account right now.")
+    monkeypatch.setattr(voice, "clone_voice", deny)
+    h = signup(client)
+    r = client.post("/companions", headers=h, data={"data": '{"name": "Maya"}'}, files={"voice_file": ("v.mp3", b"x" * 100)})
+    assert r.status_code == 201 and r.json()["has_voice"] is False and "isn't enabled" in r.json()["voice_warning"]

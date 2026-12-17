@@ -101,14 +101,20 @@ async def create_companion(data: str = Form(...), voice_file: UploadFile | None 
     doc = {**body.model_dump(exclude={"memories"}), "_id": new_id(), "user_id": user["_id"], "created_at": now,
            "updated_at": now, "voice_id": None, "voice_profile": None, "relationship_summary": None,
            "open_threads": [], "learned_preferences": [], "last_user_message_at": None}
+    warning = None
     if voice_file and voice_file.filename:
-        doc.update(await _process_voice(voice_file, body.name))
+        try:
+            doc.update(await _process_voice(voice_file, body.name))
+        except HTTPException as e:
+            if e.status_code != 502:  # bad upload (size/format): let the user fix it
+                raise
+            warning = e.detail  # voice service problem: still create the companion, with the default voice
     db.companions.insert_one(doc)
     for text in body.memories:
         if text.strip():
             await run_in_threadpool(memory_engine.create_memory, db, user_id=user["_id"], companion_id=doc["_id"],
                                     content=text, importance=6, source="seed")
-    return companion_out(db, doc)
+    return {**companion_out(db, doc), "voice_warning": warning}
 
 
 @router.get("")

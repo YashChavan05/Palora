@@ -245,7 +245,7 @@ def test_internal_tick_auth(client):
 
 
 def test_v1_migration(db):
-    db.users.insert_one({"_id": "u1", "email": "Old@Example.com", "password": "x", "settings": {"voiceMessages": True}})
+    db.users.insert_one({"_id": "u1", "email": "Old@Example.com", "password": "x", "settings": {"voiceMessages": True, "callSounds": False, "dataCollection": False}})
     db.companions.insert_one({"_id": "c1", "user_id": "u1", "name": "Mom", "personality": "Warm, Caring",
                               "description": "Relationship: Mother. Age: 55. Style: supportive",
                               "memories": ["Trip to Goa: beach (2019)"], "voice_id": None,
@@ -257,7 +257,7 @@ def test_v1_migration(db):
     migrations.run_all(db)
     migrations.run_all(db)  # idempotent
     assert db.users.find_one({"_id": "u1"})["email"] == "old@example.com"
-    assert db.users.find_one({"_id": "u1"})["settings"] == {"voice_autoplay": True}
+    assert db.users.find_one({"_id": "u1"})["settings"] == {"call_sounds": False}
     c = db.companions.find_one({"_id": "c1"})
     assert c["relationship"] == "mother" and c["age"] == 55 and c["traits"] == ["Warm", "Caring"] and "memories" not in c
     assert [m["seq"] for m in db.messages.find({"chat_id": "ch1"}).sort("seq")] == [1, 2]

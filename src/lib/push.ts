@@ -15,7 +15,10 @@ export async function enablePush() {
   if ((await Notification.requestPermission()) !== "granted") throw new Error("Notifications are blocked in your browser settings");
   const reg = await navigator.serviceWorker.register("/sw.js");
   await navigator.serviceWorker.ready;
-  const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToUint8(key) }));
+  // Some modes (e.g. private/incognito windows) never answer the subscribe call, so don't wait forever.
+  const timeout = new Promise<never>((_, rej) => setTimeout(() => rej(new Error("Push isn't available in this browser window (private windows don't support it)")), 15000));
+  const sub = (await reg.pushManager.getSubscription()) ??
+    (await Promise.race([reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToUint8(key) }), timeout]));
   await api.pushSubscribe(sub.toJSON());
 }
 

@@ -5,7 +5,7 @@ import re
 
 from bson import ObjectId
 
-from core.utils import new_id, utcnow
+from core.utils import as_utc, new_id, utcnow
 
 log = logging.getLogger("palora.migrations")
 
@@ -80,15 +80,33 @@ def m004_companion_fields(db):
 
 
 def m005_settings(db):
-    mapping = {"voiceMessages": "voice_autoplay", "callSounds": "call_sounds", "dataCollection": "memory_learning",
-               "privateMode": "private_previews"}
+    # Only v1 settings that mean the same thing in v2 carry over. (v1 "privateMode" = analytics opt-out,
+    # "dataCollection" = "help improve Palora", "voiceMessages" was never shown; none map to a v2 feature.)
+    mapping = {"callSounds": "call_sounds", "notifications": "notifications"}
+    legacy = {"callSounds", "notifications", "emailNotifs", "voiceMessages", "privateMode", "dataCollection"}
     for u in db.users.find({"settings": {"$exists": True}}):
         s = u.get("settings") or {}
-        new = {mapping.get(k, k): v for k, v in s.items() if k != "emailNotifs"}
+        new = {mapping[k] if k in mapping else k: v for k, v in s.items() if k in mapping or k not in legacy}
         db.users.update_one({"_id": u["_id"]}, {"$set": {"settings": new}})
 
 
-MIGRATIONS = [m001_lowercase_emails, m002_messages_collection, m003_memories, m004_companion_fields, m005_settings]
+def m006_v1_events(db):
+    """v1 `events` (untriggered, still in the future) -> v2 scheduled reminders."""
+    now = utcnow()
+    for e in db.events.find({"triggered": False}):
+        at = as_utc(e.get("event_time"))
+        if not at or at <= now or not db.companions.find_one({"_id": e.get("companion_id")}):
+            continue
+        db.scheduled_events.update_one({"legacy_id": str(e["_id"])}, {"$setOnInsert": {
+            "_id": new_id(), "legacy_id": str(e["_id"]), "user_id": e["user_id"], "companion_id": e["companion_id"],
+            "chat_id": None, "title": (e.get("message") or e.get("event_type") or "Reminder")[:120], "event_at": at,
+            "fire_at": at, "kind": "reminder", "status": "pending", "attempts": 0, "created_at": now,
+            "source_message_id": None}}, upsert=True)
+        db.events.update_one({"_id": e["_id"]}, {"$set": {"triggered": True, "migrated": True}})
+
+
+MIGRATIONS = [m001_lowercase_emails, m002_messages_collection, m003_memories, m004_companion_fields, m005_settings,
+              m006_v1_events]
 
 
 def run_all(db) -> None:

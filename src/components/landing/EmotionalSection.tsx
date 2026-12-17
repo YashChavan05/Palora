@@ -59,14 +59,12 @@ export function EmotionalSection() {
         <div className="grid md:grid-cols-3 gap-8">
           {pillars.map((p, i) => {
             const Icon = p.icon;
-            const cardRef = useRef(null);
-            const cardInView = useInView(cardRef, { once: true, margin: "-60px" });
             return (
               <motion.div
                 key={p.title}
-                ref={cardRef}
                 initial={{ opacity: 0, y: 30 }}
-                animate={cardInView ? { opacity: 1, y: 0 } : {}}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, margin: "-60px" }}
                 transition={{ duration: 0.6, delay: i * 0.15 }}
                 className="text-center"
               >

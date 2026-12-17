@@ -111,3 +111,13 @@ def push_subscribe(sub: PushSub, user=Depends(get_current_user), db=Depends(get_
 def push_unsubscribe(sub: PushSub, user=Depends(get_current_user), db=Depends(get_db)):
     db.push_subscriptions.delete_one({"endpoint": sub.endpoint, "user_id": user["_id"]})
     return {"message": "unsubscribed"}
+
+
+@router.post("/push/test")
+def push_test(user=Depends(get_current_user), db=Depends(get_db)):
+    """Send a test notification to all of this user's subscribed devices."""
+    from core import ratelimit
+    from services import push
+
+    ratelimit.check(f"pushtest:{user['_id']}", 5, 600)
+    return {"sent": push.send(db, user["_id"], {"title": "Palora", "body": "Push notifications are working 🎉", "url": "/settings"})}

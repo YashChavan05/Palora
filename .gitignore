@@ -44,3 +44,5 @@ venv/
 .cache/
 palora-backend/temp_*
 .pytest_cache/
+test-results/
+playwright-report/

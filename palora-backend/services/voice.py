@@ -132,7 +132,15 @@ def clone_voice(name: str, audio: bytes, filename: str) -> str:
     r = requests.post(f"{EL}/voices/add", headers={"xi-api-key": _key()}, data={"name": name[:60]},
                       files={"files": (filename, audio)}, timeout=120)
     if r.status_code != 200:
-        raise VoiceError(f"Voice cloning failed: {r.text[:200]}")
+        log.warning("Voice cloning failed (%s): %s", r.status_code, r.text[:300])
+        t = r.text.lower()
+        if r.status_code in (401, 403) or "permission" in t or "unauthorized" in t:
+            raise VoiceError("Voice cloning isn't enabled on the voice service account right now. The default voice is used instead.")
+        if "instant_voice_cloning" in t or "subscription" in t or "quota" in t or "limit" in t:
+            raise VoiceError("Voice cloning isn't available on the current voice plan. The default voice is used instead.")
+        if r.status_code in (400, 422):
+            raise VoiceError("That recording couldn't be used for cloning. Try 30 seconds to 2 minutes of clear speech.")
+        raise VoiceError("Voice cloning failed. Please try again later.")
     return r.json()["voice_id"]
 
 

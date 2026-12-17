@@ -54,7 +54,7 @@ export default function Chat() {
   }, [chatId]);
 
   const lastContent = messages[messages.length - 1]?.content;
-  useEffect(() => endRef.current?.scrollIntoView({ behavior: "smooth" }), [messages.length, lastContent]);
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages.length, lastContent]);
   useEffect(() => () => { audio.current?.pause(); audioCache.current.forEach(URL.revokeObjectURL); }, []);
 
   const loadOlder = async () => {

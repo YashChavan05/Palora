@@ -83,14 +83,12 @@ export function Features() {
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
           {features.map((feat, i) => {
             const Icon = feat.icon;
-            const itemRef = useRef(null);
-            const itemInView = useInView(itemRef, { once: true, margin: "-80px" });
             return (
               <motion.div
                 key={feat.title}
-                ref={itemRef}
                 initial={{ opacity: 0, y: 30 }}
-                animate={itemInView ? { opacity: 1, y: 0 } : {}}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, margin: "-80px" }}
                 transition={{ duration: 0.5, delay: i * 0.08 }}
                 whileHover={{ y: -4, transition: { duration: 0.2 } }}
                 className={`glass rounded-2xl p-6 border border-border/40 transition-all duration-300 ${feat.border} cursor-default group`}
