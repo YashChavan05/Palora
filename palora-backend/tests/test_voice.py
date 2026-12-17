@@ -77,3 +77,32 @@ def test_companion_created_with_default_voice_when_cloning_fails(client, monkeyp
     h = signup(client)
     r = client.post("/companions", headers=h, data={"data": '{"name": "Maya"}'}, files={"voice_file": ("v.mp3", b"x" * 100)})
     assert r.status_code == 201 and r.json()["has_voice"] is False and "isn't enabled" in r.json()["voice_warning"]
+
+
+def test_local_voice_server_clone_tts_delete(monkeypatch):
+    from core.config import get_settings
+    from services import voice
+
+    s = get_settings()
+    monkeypatch.setattr(s, "voice_server_url", "http://vs")
+    monkeypatch.setattr(s, "voice_server_secret", "x" * 20)
+    calls = []
+
+    class R:
+        def __init__(self, code, js=None, content=b""):
+            self.status_code, self._js, self.content, self.text = code, js, content, ""
+
+        def json(self):
+            return self._js
+
+    def fake(method, url, **kw):
+        calls.append((method, url))
+        return {"POST http://vs/voices": R(200, {"voice_id": "ab" * 16}), "POST http://vs/tts": R(200, content=b"MP3"),
+                "DELETE http://vs/voices/" + "ab" * 16: R(200)}[f"{method} {url}"]
+    monkeypatch.setattr(voice.requests, "request", fake)
+    monkeypatch.setattr(voice, "_clone_elevenlabs", lambda *a: (_ for _ in ()).throw(voice.VoiceError("plan")))
+    vid = voice.clone_voice("Maya", b"audio", "a.wav")
+    assert vid == "local:" + "ab" * 16
+    assert voice.tts("hi", vid) == b"MP3"
+    voice.delete_voice(vid)
+    assert [c[0] for c in calls] == ["POST", "POST", "DELETE"]

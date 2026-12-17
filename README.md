@@ -77,9 +77,21 @@ uvicorn main:app --reload --port 8000
 | `CRON_SECRET` | prod | protects `/internal/tick` and `/internal/metrics` |
 | `ENABLE_WORKER` | optional | in-process scheduler (default on) |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | for push | generate with `vapid --gen` (py-vapid) |
+| `VOICE_SERVER_URL`, `VOICE_SERVER_SECRET` | for free cloning | self-hosted voice server (see below) |
 | `LLM_MODEL`, `LLM_EXTRACT_MODEL` | optional | Groq model overrides |
 
 Frontend: `VITE_API_URL` (defaults to `http://localhost:8000`).
+
+## 🎙️ Free voice cloning (self-hosted)
+
+`voice-server/` runs [Kyutai Pocket TTS](https://github.com/kyutai-labs/pocket-tts) on CPU. Palora tries ElevenLabs cloning first and
+uses this server when the ElevenLabs plan doesn't allow cloning; if the server is down, companions fall back to the default voice.
+
+1. Accept the terms at https://huggingface.co/kyutai/pocket-tts and create a **read** token at https://huggingface.co/settings/tokens.
+2. Local: in `voice-server/.env` add `HF_TOKEN=hf_...`, then
+   `python -m venv .venv; .venv\Scripts\pip install torch --index-url https://download.pytorch.org/whl/cpu; .venv\Scripts\pip install -r requirements.txt; .venv\Scripts\uvicorn server:app --port 8100`
+3. Production: create an Oracle Cloud Always Free Ubuntu VM, copy `voice-server/` to it, run `HF_TOKEN=hf_... bash setup-oracle.sh`,
+   and put the printed `VOICE_SERVER_URL` / `VOICE_SERVER_SECRET` into Render.
 
 ## ⏰ Proactive messages in production
 

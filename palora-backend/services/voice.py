@@ -109,8 +109,26 @@ def _key() -> str:
     return k
 
 
+LOCAL = "local:"  # voice ids cloned on the self-hosted voice server
+
+
+def _vs(method: str, path: str, **kw):
+    s = get_settings()
+    return requests.request(method, s.voice_server_url.rstrip("/") + path,
+                            headers={"X-Voice-Secret": s.voice_server_secret}, **kw)
+
+
 def tts(text: str, voice_id: str | None, settings: dict | None = None) -> bytes:
     s = get_settings()
+    if voice_id and voice_id.startswith(LOCAL):
+        try:
+            r = _vs("POST", "/tts", json={"voice_id": voice_id[len(LOCAL):], "text": text[:1000]}, timeout=90)
+            if r.status_code == 200:
+                return r.content
+            log.warning("Voice server TTS failed (%s): %s", r.status_code, r.text[:200])
+        except requests.RequestException as e:
+            log.warning("Voice server unreachable: %s", e)
+        voice_id = None  # fall back to the default ElevenLabs voice
     vs = persona.normalise_voice_settings(settings)
     body = {"text": text, "model_id": s.tts_model,
             "voice_settings": {**vs, "use_speaker_boost": True}}
@@ -129,6 +147,32 @@ def tts(text: str, voice_id: str | None, settings: dict | None = None) -> bytes:
 
 
 def clone_voice(name: str, audio: bytes, filename: str) -> str:
+    """ElevenLabs if the plan allows it, otherwise the free self-hosted voice server."""
+    s = get_settings()
+    if not s.elevenlabs_api_key and s.voice_server_url:
+        return _clone_local(audio, filename)
+    try:
+        return _clone_elevenlabs(name, audio, filename)
+    except VoiceError:
+        if not s.voice_server_url:
+            raise
+        return _clone_local(audio, filename)
+
+
+def _clone_local(audio: bytes, filename: str) -> str:
+    try:
+        r = _vs("POST", "/voices", files={"file": (filename, audio)}, timeout=180)
+    except requests.RequestException as e:
+        log.warning("Voice server unreachable: %s", e)
+        raise VoiceError("The voice cloning server is offline right now. The default voice is used instead.") from e
+    if r.status_code != 200:
+        log.warning("Voice server cloning failed (%s): %s", r.status_code, r.text[:300])
+        raise VoiceError("That recording couldn't be used for cloning. Try 30 seconds to 2 minutes of clear speech."
+                         if r.status_code == 400 else "Voice cloning isn't available right now. The default voice is used instead.")
+    return LOCAL + r.json()["voice_id"]
+
+
+def _clone_elevenlabs(name: str, audio: bytes, filename: str) -> str:
     r = requests.post(f"{EL}/voices/add", headers={"xi-api-key": _key()}, data={"name": name[:60]},
                       files={"files": (filename, audio)}, timeout=120)
     if r.status_code != 200:
@@ -146,6 +190,12 @@ def clone_voice(name: str, audio: bytes, filename: str) -> str:
 
 def delete_voice(voice_id: str | None) -> None:
     if not voice_id or voice_id == get_settings().default_voice_id:
+        return
+    if voice_id.startswith(LOCAL):
+        try:
+            _vs("DELETE", f"/voices/{voice_id[len(LOCAL):]}", timeout=20)
+        except Exception as e:
+            log.warning("Could not delete local voice %s: %s", voice_id, e)
         return
     try:
         requests.delete(f"{EL}/voices/{voice_id}", headers={"xi-api-key": _key()}, timeout=20)

@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     llm_reasoning_effort: str = "medium"  # gpt-oss: "medium" follows persona/memory rules faithfully at ~1-2 s
     stt_model: str = "whisper-large-v3-turbo"
     tts_model: str = "eleven_turbo_v2_5"
+    voice_server_url: str = ""     # self-hosted Pocket TTS voice server (free voice cloning)
+    voice_server_secret: str = ""
     default_voice_id: str = "EXAVITQu4vr4xnSDxMaL"
     embedding_backend: str = "fastembed"  # "fastembed" | "hash"
     embedding_model: str = "BAAI/bge-small-en-v1.5"

@@ -1,0 +1,8 @@
+# Install CPU-only torch first:  pip install torch --index-url https://download.pytorch.org/whl/cpu
+pocket-tts==4.0.1
+tokenizers>=0.21,<1.0  # pocket-tts 4.0.1 breaks with tokenizers 1.x
+fastapi==0.110.0
+uvicorn[standard]==0.29.0
+python-multipart
+imageio-ffmpeg==0.6.0
+python-dotenv
