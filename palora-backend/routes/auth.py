@@ -1,89 +1,124 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.security import OAuth2PasswordRequestForm
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+from core import ratelimit
+from core.security import create_access_token, get_current_user, hash_password, verify_password
+from core.utils import is_valid_timezone, new_id, utcnow
 from database import get_db
-from auth import get_password_hash, verify_password, create_access_token, ACCESS_TOKEN_EXPIRE_MINUTES
-from models.schemas import UserCreate, Token, User, ProfileUpdate, SettingsUpdate
-from jose import JWTError, jwt
-from auth import SECRET_KEY, ALGORITHM
-from datetime import timedelta
-import uuid
+from services import user_settings
 
 router = APIRouter()
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login")
 
 
-def get_current_user(token: str = Depends(oauth2_scheme), db = Depends(get_db)):
-    credentials_exception = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Could not validate credentials",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-    try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        user_id: str = payload.get("sub")
-        if user_id is None:
-            raise credentials_exception
-    except JWTError:
-        raise credentials_exception
-        
-    user = db.users.find_one({"_id": user_id})
-    if user is None:
-        raise credentials_exception
-    return user
+class SignupIn(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    name: str | None = Field(default=None, max_length=60)
+    timezone: str | None = None
 
 
-@router.post("/signup", response_model=User)
-def signup(user: UserCreate, db = Depends(get_db)):
-    existing_user = db.users.find_one({"email": user.email})
-    if existing_user:
-        raise HTTPException(status_code=400, detail="Email already registered")
-    
-    user_dict = user.model_dump()
-    user_dict["password"] = get_password_hash(user_dict.pop("password"))
-    user_dict["_id"] = str(uuid.uuid4())
-    
-    db.users.insert_one(user_dict)
-    return user_dict
+class ProfileIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
 
 
-@router.post("/login", response_model=Token)
-def login(form_data: OAuth2PasswordRequestForm = Depends(), db = Depends(get_db)):
-    user = db.users.find_one({"email": form_data.username})
-    if not user or not verify_password(form_data.password, user["password"]):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    access_token = create_access_token(
-        data={"sub": user["_id"]}, expires_delta=access_token_expires
-    )
-    return {"access_token": access_token, "token_type": "bearer"}
+class PasswordIn(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8, max_length=128)
 
 
-@router.get("/me", response_model=User)
-def get_me(current_user = Depends(get_current_user)):
-    return current_user
+class SettingsIn(BaseModel):
+    timezone: str | None = None
+    notifications: bool | None = None
+    reminders: bool | None = None
+    followups: bool | None = None
+    important_dates: bool | None = None
+    daily_checkin: bool | None = None
+    checkin_time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    checkin_companion_id: str | None = None
+    quiet_hours_enabled: bool | None = None
+    quiet_start: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    quiet_end: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    browser_notifications: bool | None = None
+    voice_autoplay: bool | None = None
+    call_sounds: bool | None = None
+    memory_learning: bool | None = None
+    private_previews: bool | None = None
+
+    @field_validator("timezone")
+    @classmethod
+    def _tz(cls, v):
+        if v is not None and not is_valid_timezone(v):
+            raise ValueError("Unknown timezone")
+        return v
 
 
-@router.put("/me", response_model=User)
-def update_profile(update: ProfileUpdate, current_user = Depends(get_current_user), db = Depends(get_db)):
-    fields = {k: v for k, v in update.model_dump().items() if v is not None}
-    if fields:
-        db.users.update_one({"_id": current_user["_id"]}, {"$set": fields})
-        current_user.update(fields)
-    return current_user
+def user_out(u: dict) -> dict:
+    return {"id": u["_id"], "email": u["email"], "name": u.get("name"), "created_at": u.get("created_at"),
+            "settings": user_settings.effective(u)}
 
 
-@router.put("/settings")
-def update_settings(update: SettingsUpdate, current_user = Depends(get_current_user), db = Depends(get_db)):
-    fields = {k: v for k, v in update.model_dump().items() if v is not None}
-    if fields:
-        db.users.update_one({"_id": current_user["_id"]}, {"$set": {"settings": {**current_user.get("settings", {}), **fields}}})
-    return {"message": "Settings updated"}
+@router.post("/signup", status_code=201, dependencies=[Depends(ratelimit.rate_limit("signup", 5, 3600))])
+def signup(body: SignupIn, db=Depends(get_db)):
+    email = body.email.lower()
+    if db.users.find_one({"email": email}):
+        raise HTTPException(400, "An account with this email already exists")
+    settings = {"timezone": body.timezone} if body.timezone and is_valid_timezone(body.timezone) else {}
+    user = {"_id": new_id(), "email": email, "name": (body.name or "").strip() or None,
+            "password": hash_password(body.password), "token_version": 0, "settings": settings, "created_at": utcnow()}
+    db.users.insert_one(user)
+    return {"access_token": create_access_token(user), "token_type": "bearer", "user": user_out(user)}
+
+
+@router.post("/login")
+def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), db=Depends(get_db)):
+    email = form.username.strip().lower()
+    ratelimit.check(f"login:{ratelimit.client_ip(request)}", 20, 300)
+    ratelimit.check(f"login-email:{email}", 8, 300)
+    user = db.users.find_one({"email": email})
+    if not user or not verify_password(form.password, user.get("password", "")):
+        raise HTTPException(401, "Incorrect email or password", headers={"WWW-Authenticate": "Bearer"})
+    return {"access_token": create_access_token(user), "token_type": "bearer", "user": user_out(user)}
+
+
+@router.get("/me")
+def me(user=Depends(get_current_user)):
+    return user_out(user)
+
+
+@router.put("/me")
+def update_me(body: ProfileIn, user=Depends(get_current_user), db=Depends(get_db)):
+    db.users.update_one({"_id": user["_id"]}, {"$set": {"name": body.name.strip()}})
+    return user_out(db.users.find_one({"_id": user["_id"]}))
 
 
 @router.get("/settings")
-def get_settings(current_user = Depends(get_current_user)):
-    return current_user.get("settings", {})
+def get_settings_(user=Depends(get_current_user)):
+    return user_settings.effective(user)
+
+
+@router.put("/settings")
+def put_settings(body: SettingsIn, user=Depends(get_current_user), db=Depends(get_db)):
+    fields = body.model_dump(exclude_unset=True)
+    if fields.get("checkin_companion_id") and not db.companions.find_one(
+            {"_id": fields["checkin_companion_id"], "user_id": user["_id"]}):
+        raise HTTPException(404, "Companion not found")
+    if fields:
+        db.users.update_one({"_id": user["_id"]}, {"$set": {f"settings.{k}": v for k, v in fields.items()}})
+    return user_settings.effective(db.users.find_one({"_id": user["_id"]}))
+
+
+@router.post("/change-password")
+def change_password(body: PasswordIn, user=Depends(get_current_user), db=Depends(get_db)):
+    ratelimit.check(f"pw:{user['_id']}", 5, 900)
+    if not verify_password(body.current_password, user.get("password", "")):
+        raise HTTPException(400, "Current password is incorrect")
+    db.users.update_one({"_id": user["_id"]},
+                        {"$set": {"password": hash_password(body.new_password)}, "$inc": {"token_version": 1}})
+    return {"access_token": create_access_token(db.users.find_one({"_id": user["_id"]})), "token_type": "bearer"}
+
+
+@router.post("/logout-all")
+def logout_all(user=Depends(get_current_user), db=Depends(get_db)):
+    db.users.update_one({"_id": user["_id"]}, {"$inc": {"token_version": 1}})
+    return {"message": "Logged out on all devices"}

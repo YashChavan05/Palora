@@ -3,18 +3,24 @@ services:
     name: palora-backend
     runtime: python
     rootDir: palora-backend
-    buildCommand: pip install -r requirements.txt
+    # Pre-download the embedding model at build time so the first request is fast.
+    buildCommand: pip install -r requirements.txt && python -c "from core.config import get_settings as g; from fastembed import TextEmbedding; TextEmbedding(g().embedding_model, cache_dir=g().embedding_cache_dir)"
     startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
     envVars:
       - key: PYTHON_VERSION
-        value: "3.11"
-      - key: CUDA_VISIBLE_DEVICES
-        value: "-1"
-      - key: SECRET_KEY
-        sync: false          # set manually in Render dashboard
+        value: "3.11.9"
+      - key: ENV
+        value: production
+      - key: ALLOWED_ORIGINS
+        value: https://paloracom.vercel.app
+      - key: SECRET_KEY        # 32+ random characters
+        sync: false
       - key: MONGO_URI
-        sync: false          # set manually in Render dashboard
+        sync: false
       - key: GROQ_API_KEY
-        sync: false          # set manually in Render dashboard
+        sync: false
       - key: ELEVENLABS_API_KEY
-        sync: false          # set manually in Render dashboard
+        sync: false
+      - key: CRON_SECRET       # external cron calls POST /internal/tick with header X-Cron-Secret
+        sync: false

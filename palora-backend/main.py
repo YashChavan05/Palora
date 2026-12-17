@@ -1,41 +1,87 @@
-import os
-from dotenv import load_dotenv
-load_dotenv()
-os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
-
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from routes import auth, companion, chat, memory, anonymous_chat
-from services.event_worker import start_event_worker
+import logging
 import threading
-import uvicorn
-from routes import voice_chat
+import time
+import uuid
+from contextlib import asynccontextmanager
 
-app = FastAPI(title="Palora Backend", description="FastAPI Backend for Palora Companion Project")
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+from core.config import get_settings
+from database import ensure_indexes, get_db
+from routes import account, auth, chats, companions, memories, public, voice
+from services import embeddings, emotion, migrations, proactive
 
-app.include_router(voice_chat.router, prefix="/voice-chat")
-app.include_router(auth.router, prefix="/auth", tags=["Authentication"])
-app.include_router(companion.router, prefix="/companions", tags=["Companions"])
-app.include_router(chat.router, prefix="/chat")
-app.include_router(memory.router, prefix="/memories", tags=["Memories"])
-app.include_router(anonymous_chat.router)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("palora")
+
+
+def _warm_up():
+    try:
+        emotion.classify("warming up the emotion model")
+        embeddings.embed_query("warm up")
+    except Exception:
+        log.exception("Model warm-up failed")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    s = get_settings()
+    stop = threading.Event()
+    try:
+        db = get_db()
+        ensure_indexes(db)
+        migrations.run_all(db)
+    except Exception:
+        log.exception("Startup database work failed; requests needing the database will error")
+    threading.Thread(target=_warm_up, daemon=True).start()
+    if s.enable_worker:
+        threading.Thread(target=proactive.run_worker, args=(get_db, s.worker_interval_seconds, stop), daemon=True).start()
+    yield
+    stop.set()
+
+
+app = FastAPI(title="Palora API", version="2.0.0", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=get_settings().origins, allow_credentials=False,
+                   allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+                   allow_headers=["Authorization", "Content-Type"], expose_headers=["X-Request-ID"])
+
+
+@app.middleware("http")
+async def request_context(request: Request, call_next):
+    rid = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
+    start = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        log.exception("Unhandled error [%s] %s %s", rid, request.method, request.url.path)
+        response = JSONResponse({"detail": "Something went wrong on our side.", "request_id": rid}, status_code=500)
+    response.headers["X-Request-ID"] = rid
+    log.info("%s %s %s %.0fms [%s]", request.method, request.url.path, response.status_code,
+             (time.perf_counter() - start) * 1000, rid)
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    errors = [{k: e.get(k) for k in ("loc", "msg", "type")} for e in exc.errors()]
+    first = errors[0] if errors else {}
+    field = ".".join(str(x) for x in first.get("loc", [])[1:])
+    return JSONResponse({"detail": f"{field}: {first.get('msg', 'invalid')}" if field else "Invalid request",
+                         "errors": errors}, status_code=422)
+
+
+app.include_router(auth.router, prefix="/auth", tags=["auth"])
+app.include_router(companions.router, prefix="/companions", tags=["companions"])
+app.include_router(chats.router, prefix="/chats", tags=["chats"])
+app.include_router(memories.router, prefix="/memories", tags=["memories"])
+app.include_router(account.router, tags=["account"])
+app.include_router(voice.router, tags=["voice"])
+app.include_router(public.router, tags=["public"])
+
 
 @app.get("/")
-def read_root():
-    return {"message": "Welcome to Palora API"}
-
-@app.on_event("startup")
-def start_background_worker():
-    threading.Thread(target=start_event_worker, daemon=True).start()
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 8000))
-    uvicorn.run("main:app", host="0.0.0.0", port=port)
+def root():
+    return {"message": "Welcome to Palora API", "docs": "/docs"}

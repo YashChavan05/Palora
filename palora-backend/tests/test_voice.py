@@ -1,0 +1,64 @@
+import io
+import wave
+
+import numpy as np
+
+from conftest import make_companion, signup
+from routes.voice import split_sentences
+from services import voice
+
+
+def _wav(seconds=1.0, freq=180.0, sr=16000) -> bytes:
+    t = np.arange(int(sr * seconds)) / sr
+    x = (0.3 * np.sin(2 * np.pi * freq * t) * 32767).astype(np.int16)
+    b = io.BytesIO()
+    with wave.open(b, "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(sr), w.writeframes(x.tobytes())
+    return b.getvalue()
+
+
+def test_split_sentences():
+    s, rest = split_sentences("Hi there! How are you? I was")
+    assert s == ["Hi there!", "How are you?"] and rest == "I was"
+    s, rest = split_sentences("I was thinking", final=True)
+    assert s == ["I was thinking"] and rest == ""
+
+
+def test_prosody_pitch():
+    p = voice.prosody(_wav(freq=180), words=4)
+    assert 160 < p["pitch_hz"] < 200 and p["pitch"] == "medium" and p["pace"] == "fast"
+
+
+def test_emotion_voice_settings():
+    c = {"voice_settings": {"stability": 0.5, "style": 0.2, "speed": 1.0, "similarity_boost": 0.75}}
+    assert voice.voice_settings_for(c, "sadness")["stability"] > 0.5
+    assert voice.voice_settings_for(c, "joy")["style"] > 0.2
+
+
+def test_voice_websocket_turn(client, db, fake_llm, monkeypatch):
+    monkeypatch.setattr(voice, "transcribe", lambda audio, name: {"text": "I had a rough day at work", "duration": 2})
+    monkeypatch.setattr(voice, "tts", lambda text, vid, vs=None: b"mp3:" + text.encode())
+    fake_llm.reply = "Oh no. Tell me what happened? I'm listening."
+    h = signup(client)
+    c = make_companion(client, h)
+    token = h["Authorization"].split()[1]
+    with client.websocket_connect("/voice/ws") as ws:
+        ws.send_json({"type": "auth", "token": token, "companion_id": c["id"]})
+        ready = ws.receive_json()
+        assert ready["type"] == "ready"
+        ws.send_bytes(_wav())
+        got = []
+        while (m := ws.receive_json())["type"] != "turn_end":
+            got.append(m)
+        assert [m["type"] for m in got][:2] == ["status", "transcript"]
+        audio = [m for m in got if m["type"] == "audio"]
+        assert [a["seq"] for a in audio] == list(range(len(audio))) and len(audio) == 3
+    msgs = list(db.messages.find({"chat_id": ready["chat_id"]}).sort("seq"))
+    assert [m["modality"] for m in msgs] == ["voice", "voice"]
+    assert msgs[1]["content"] == "Oh no. Tell me what happened? I'm listening."
+
+
+def test_voice_websocket_rejects_bad_token(client):
+    with client.websocket_connect("/voice/ws") as ws:
+        ws.send_json({"type": "auth", "token": "bad", "companion_id": "x"})
+        assert ws.receive_json()["fatal"] is True
