@@ -36,6 +36,16 @@ def _get_client():
     return _client
 
 
+def _extra(model: str, max_tokens: int | None) -> dict:
+    """Reasoning models spend tokens thinking before answering: budget for it and keep effort low."""
+    if model.startswith("openai/gpt-oss"):
+        return {"reasoning_effort": get_settings().llm_reasoning_effort,
+                "max_tokens": (max_tokens or 600) + 1500}
+    if model.startswith("qwen/"):
+        return {"reasoning_effort": "none", "max_tokens": max_tokens}
+    return {"max_tokens": max_tokens}
+
+
 def chat(
     messages: list[dict],
     *,
@@ -44,11 +54,9 @@ def chat(
     max_tokens: int | None = 600,
 ) -> str:
     try:
+        model = model or get_settings().llm_model
         resp = _get_client().chat.completions.create(
-            model=model or get_settings().llm_model,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
+            model=model, messages=messages, temperature=temperature, **_extra(model, max_tokens)
         )
     except LLMError:
         raise
@@ -69,12 +77,9 @@ def stream(
     max_tokens: int | None = 600,
 ) -> Iterator[str]:
     try:
+        model = model or get_settings().llm_model
         resp = _get_client().chat.completions.create(
-            model=model or get_settings().llm_model,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            stream=True,
+            model=model, messages=messages, temperature=temperature, stream=True, **_extra(model, max_tokens)
         )
         for chunk in resp:
             if not chunk.choices:
@@ -114,12 +119,10 @@ def chat_json(
     last_err: Exception | None = None
     for _ in range(2):
         try:
+            m = model or get_settings().llm_extract_model
             resp = _get_client().chat.completions.create(
-                model=model or get_settings().llm_extract_model,
-                messages=messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                response_format={"type": "json_object"},
+                model=m, messages=messages, temperature=temperature,
+                response_format={"type": "json_object"}, **_extra(m, max_tokens),
             )
             return _parse_json(resp.choices[0].message.content or "")
         except LLMError:

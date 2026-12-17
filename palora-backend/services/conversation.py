@@ -10,7 +10,7 @@ from datetime import datetime
 
 from pymongo import DESCENDING, ReturnDocument
 
-from core.utils import new_id, truncate, utcnow
+from core.utils import as_utc, new_id, truncate, utcnow
 from services import background, context_builder, extraction, llm, memory_engine, summarizer
 from services import emotion as emotion_svc
 from services.user_settings import effective, local_now
@@ -171,6 +171,9 @@ def post_process(db, *, user_id: str, companion_id: str, chat_id: str, user_mess
                 user_text=user_text, assistant_text=reply, history=history, existing_memories=existing,
                 open_threads=companion.get("open_threads") or [], local_now=local_now(user, utcnow()),
                 companion_name=companion.get("name", "Companion"),
+                scheduled=[f"{e['title']} ({e['kind']}, {as_utc(e['event_at']).astimezone(local_now(user, utcnow()).tzinfo):%a %d %b %H:%M})"
+                           for e in db.scheduled_events.find({"user_id": user_id, "companion_id": companion_id,
+                                                              "status": {"$in": ["pending", "processing"]}}).limit(20)],
             )
             stats = extraction.apply(db, ex, user=user, companion=companion, chat_id=chat_id,
                                      user_message_id=user_message_id, existing_memories=existing)

@@ -1,395 +1,222 @@
-import { useState, useRef, useEffect } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Brain, Loader2, Phone, Plus, Send, Trash2, Volume2, Square } from "lucide-react";
+import { toast } from "sonner";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
-import { Send, Phone, Info, Smile, Mic, ImageIcon, BookOpen, Volume2, VolumeX, Play, Pause, Loader2 } from "lucide-react";
-import { useSearchParams, useNavigate } from "react-router-dom";
-import { getChatHistory, sendMessage, getCompanions, getMemories, getVoice } from "@/services/api";
-import { useToast } from "@/hooks/use-toast";
+import { CompanionAvatar, timeAgo } from "@/components/CompanionAvatar";
+import { api, errMsg, type Message } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 
-
+type UIMessage = Message & { pending?: boolean };
 
 export default function Chat() {
-  const [searchParams] = useSearchParams();
-  const chatId = searchParams.get("id");
+  const [params, setParams] = useSearchParams();
+  const chatId = params.get("id");
   const navigate = useNavigate();
-  const { toast } = useToast();
+  const qc = useQueryClient();
+  const { user } = useAuth();
+  const chats = useQuery({ queryKey: ["chats"], queryFn: () => api.chats() });
+  const chat = chats.data?.find((c) => c.id === chatId);
+  const companion = useQuery({ queryKey: ["companion", chat?.companion_id], queryFn: () => api.companion(chat!.companion_id), enabled: !!chat });
 
-  const [messages, setMessages] = useState<any[]>([]);
+  const [messages, setMessages] = useState<UIMessage[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [input, setInput] = useState("");
-  const [typing, setTyping] = useState(false);
-  const [companions, setCompanions] = useState<any[]>([]);
-  const [allMemories, setAllMemories] = useState<any[]>([]);
-  const [activeCompanionId, setActiveCompanionId] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [memoriesUsed, setMemoriesUsed] = useState<{ id: string; content: string }[]>([]);
   const [showInfo, setShowInfo] = useState(false);
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  const [isMuted, setIsMuted] = useState(false);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [audioLoading, setAudioLoading] = useState(false);
-  
+  const [playing, setPlaying] = useState<string | null>(null);
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const audioCache = useRef(new Map<string, string>());
   const endRef = useRef<HTMLDivElement>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  // Open the most recent chat when none is selected.
+  useEffect(() => {
+    if (!chatId && chats.data?.length) setParams({ id: chats.data[0].id }, { replace: true });
+  }, [chatId, chats.data, setParams]);
 
   useEffect(() => {
-    fetchCompanions();
-    if (chatId) {
-      fetchChatData(chatId);
-    }
+    if (!chatId) return;
+    let cancelled = false;
+    setLoading(true);
+    setMessages([]);
+    setMemoriesUsed([]);
+    api.messages(chatId).then(async (r) => {
+      if (cancelled) return;
+      setMessages(r.messages);
+      setHasMore(r.has_more);
+      const g = await api.greeting(chatId).catch(() => ({ message: null }));
+      if (!cancelled && g.message) setMessages((m) => [...m, g.message!]);
+    }).catch((e) => toast.error(errMsg(e))).finally(() => !cancelled && setLoading(false));
+    return () => { cancelled = true; };
   }, [chatId]);
 
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, typing]);
+  const lastContent = messages[messages.length - 1]?.content;
+  useEffect(() => endRef.current?.scrollIntoView({ behavior: "smooth" }), [messages.length, lastContent]);
+  useEffect(() => () => { audio.current?.pause(); audioCache.current.forEach(URL.revokeObjectURL); }, []);
 
-  const fetchCompanions = async () => {
-    try {
-      const [compsRes, memsRes] = await Promise.all([
-        getCompanions().catch(() => ({})),
-        getMemories().catch(() => ({}))
-      ]);
-      setCompanions(compsRes.companions || compsRes || []);
-      setAllMemories(memsRes.memories || memsRes || []);
-    } catch (error) {
-      console.error(error);
-    }
+  const loadOlder = async () => {
+    if (!chatId || !messages.length) return;
+    const r = await api.messages(chatId, messages[0].seq).catch((e) => { toast.error(errMsg(e)); return null; });
+    if (r) { setMessages((m) => [...r.messages, ...m]); setHasMore(r.has_more); }
   };
 
-  const fetchChatData = async (id: string) => {
+  const play = useCallback(async (m: Message) => {
+    if (playing === m.id) { audio.current?.pause(); setPlaying(null); return; }
+    audio.current?.pause();
+    setPlaying(m.id);
     try {
-      const data = await getChatHistory(id);
-      setMessages(data.messages || []);
-      if (data.companion_id) setActiveCompanionId(data.companion_id);
-    } catch (error: any) {
-      toast({ title: "Error", description: error.message || "Failed to load chat", variant: "destructive" });
-    }
-  };
-
-  const handleVoicePlayback = async (id: string) => {
-    if (isMuted) return;
-    
-    setAudioLoading(true);
-    try {
-      // Small delay for smooth transition
-      await new Promise(resolve => setTimeout(resolve, 500));
-      
-      const audioBlob = await getVoice(id);
-      const audioUrl = URL.createObjectURL(audioBlob);
-      
-      if (audioRef.current) {
-        audioRef.current.pause();
+      let url = audioCache.current.get(m.id);
+      if (!url) {
+        url = URL.createObjectURL(await api.messageAudio(m.chat_id, m.id));
+        audioCache.current.set(m.id, url);
       }
-      
-      const audio = new Audio(audioUrl);
-      audioRef.current = audio;
-      
-      audio.onplay = () => {
-        setIsSpeaking(true);
-        setIsPlaying(true);
-        setAudioLoading(false);
-      };
-      
-      audio.onended = () => {
-        setIsSpeaking(false);
-        setIsPlaying(false);
-      };
-
-      audio.onerror = () => {
-        setAudioLoading(false);
-        setIsSpeaking(false);
-        setIsPlaying(false);
-      };
-
-      await audio.play();
-    } catch (error) {
-      console.error("Voice playback error:", error);
-      setAudioLoading(false);
+      const a = new Audio(url);
+      audio.current = a;
+      a.onended = a.onerror = () => setPlaying((p) => (p === m.id ? null : p));
+      await a.play();
+    } catch (e) {
+      setPlaying(null);
+      toast.error(errMsg(e));
     }
-  };
+  }, [playing]);
 
-  const toggleMute = () => {
-    setIsMuted(!isMuted);
-    if (!isMuted && audioRef.current) {
-      audioRef.current.pause();
-      setIsPlaying(false);
-      setIsSpeaking(false);
-    }
-  };
-
-  const togglePlayback = () => {
-    if (audioRef.current) {
-      if (isPlaying) {
-        audioRef.current.pause();
-        setIsPlaying(false);
-      } else {
-        audioRef.current.play();
-        setIsPlaying(true);
-      }
-    }
-  };
-
-  const handleSendMessage = async () => {
-    if (!input.trim() || !chatId) return;
-    const userMsg = { role: "user", content: input.trim(), timestamp: new Date().toISOString() };
-    setMessages((m) => [...m, userMsg]);
-    const messageContent = input.trim();
+  const send = async () => {
+    const text = input.trim();
+    if (!text || !chatId || sending) return;
     setInput("");
-    setTyping(true);
-
+    setSending(true);
+    const tempId = `tmp-${Date.now()}`;
+    const base = { chat_id: chatId, seq: 0, modality: "text", kind: "message", emotion: null, interrupted: false, created_at: new Date().toISOString() };
+    setMessages((m) => [...m, { ...base, id: tempId, role: "user", content: text }, { ...base, id: `${tempId}-a`, role: "assistant", content: "", pending: true }]);
     try {
-      const response = await sendMessage(chatId, messageContent);
-      
-      // Add a placeholder message for the assistant
-      const assistantMsg = { 
-        role: "assistant", 
-        content: "", 
-        timestamp: new Date().toISOString() 
-      };
-      setMessages((m) => [...m, assistantMsg]);
-      setTyping(false);
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let aiMessage = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        const chunk = decoder.decode(value, { stream: true });
-        
-        for (const char of chunk) {
-          aiMessage += char;
-          
-          setMessages((prev) => {
-            const newMessages = [...prev];
-            const lastIndex = newMessages.length - 1;
-            if (lastIndex >= 0) {
-              newMessages[lastIndex] = { ...newMessages[lastIndex], content: aiMessage };
-            }
-            return newMessages;
-          });
-
-          await new Promise((resolve) => setTimeout(resolve, 15));
+      for await (const ev of api.sendMessage(chatId, text)) {
+        if (ev.type === "start") {
+          setMemoriesUsed(ev.memories_used);
+          setMessages((m) => m.map((x) => (x.id === tempId ? ev.user_message : x)));
+        } else if (ev.type === "delta") {
+          setMessages((m) => m.map((x) => (x.id === `${tempId}-a` ? { ...x, content: x.content + ev.text } : x)));
+        } else if (ev.type === "done") {
+          setMessages((m) => m.map((x) => (x.id === `${tempId}-a` ? ev.message : x)));
+          if (user?.settings.voice_autoplay) play(ev.message);
+        } else if (ev.type === "error") {
+          setMessages((m) => m.filter((x) => x.id !== `${tempId}-a`));
+          toast.error(ev.detail);
         }
       }
-      
-      // Auto-play voice after stream completes
-      if (chatId) {
-        handleVoicePlayback(chatId);
-      }
-    } catch (error: any) {
-      toast({ title: "Error", description: error.message || "Failed to send message", variant: "destructive" });
-      setTyping(false);
+    } catch (e) {
+      setMessages((m) => m.filter((x) => x.id !== `${tempId}-a` && x.id !== tempId));
+      setInput(text);
+      toast.error(errMsg(e));
+    } finally {
+      setSending(false);
+      qc.invalidateQueries({ queryKey: ["chats"] });
     }
   };
 
-  const companion = companions.find(c => (c._id || c.id) === activeCompanionId) || {
-    name: "Companion", relationship: "Friend", emoji: "👤", color: "from-palora-purple to-palora-blue", online: true
+  const newChat = async () => {
+    if (!chat) return;
+    try {
+      const c = await api.newChat(chat.companion_id);
+      await qc.invalidateQueries({ queryKey: ["chats"] });
+      setParams({ id: c.id });
+    } catch (e) { toast.error(errMsg(e)); }
   };
-  const companionMemoriesCount = allMemories.filter(m => m.companion_id === (companion._id || companion.id)).length;
+  const deleteChat = async (id: string) => {
+    if (!confirm("Delete this conversation? Memories learned from it are kept.")) return;
+    try {
+      await api.deleteChat(id);
+      await qc.invalidateQueries({ queryKey: ["chats"] });
+      if (id === chatId) setParams({});
+    } catch (e) { toast.error(errMsg(e)); }
+  };
+
+  const comp = companion.data;
 
   return (
     <DashboardLayout>
       <div className="flex h-screen overflow-hidden">
-        {/* Companion list */}
-        <div
-          className="w-64 flex flex-col shrink-0"
-          style={{
-            borderRight: "1px solid hsl(var(--border) / .4)",
-            background: "linear-gradient(180deg, hsl(var(--card) / .5), hsl(var(--card) / .3))",
-            backdropFilter: "blur(20px)",
-            boxShadow: "2px 0 16px hsl(0 0% 0% / .25)",
-          }}
-        >
-          <div className="px-4 py-4 border-b border-border/30">
-            <h2 className="font-display font-bold text-sm text-foreground">Messages</h2>
-          </div>
-          <div className="flex-1 overflow-y-auto py-2 scrollbar-thin">
-            {companions.map((c) => (
-              <motion.button
-                key={c._id || c.id}
-                whileHover={{ x: 3 }}
-                onClick={() => {}}
-                className={`w-full flex items-center gap-3 px-4 py-3 transition-all ${
-                  activeCompanionId === (c._id || c.id)
-                    ? "border-r-2 border-palora-purple"
-                    : "hover:bg-muted/30"
-                }`}
-                style={
-                  activeCompanionId === (c._id || c.id)
-                    ? { background: "linear-gradient(90deg, hsl(var(--purple) / .12), transparent)" }
-                    : {}
-                }
-              >
-                <div className="relative">
-                  <div
-                    className={`w-10 h-10 rounded-full bg-gradient-to-br ${c.color || "from-palora-purple to-palora-blue"} flex items-center justify-center text-lg shrink-0`}
-                    style={{ boxShadow: "0 3px 10px hsl(0 0% 0% / .35), inset 0 1px 0 hsl(0 0% 100% / .2)" }}
-                  >
-                    {c.emoji || "👤"}
-                  </div>
-                  <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-palora-teal rounded-full border-2 border-background" />
+        <aside className="w-72 hidden md:flex flex-col shrink-0 border-r border-border/40 bg-card/30">
+          <div className="px-4 py-4 border-b border-border/30 font-display font-bold text-sm">Conversations</div>
+          <div className="flex-1 overflow-y-auto scrollbar-thin py-1">
+            {chats.data?.map((c) => (
+              <div key={c.id} className={`group flex items-center gap-3 px-4 py-3 cursor-pointer ${c.id === chatId ? "bg-palora-purple/10 border-r-2 border-palora-purple" : "hover:bg-muted/30"}`}
+                onClick={() => setParams({ id: c.id })}>
+                <CompanionAvatar name={c.companion_name} size={36} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex justify-between gap-2"><p className="text-sm font-medium truncate">{c.title || c.companion_name}</p><span className="text-[10px] text-muted-foreground shrink-0">{timeAgo(c.last_message_at || c.created_at)}</span></div>
+                  <p className="text-xs text-muted-foreground truncate">{c.last_message_preview || "No messages yet"}</p>
                 </div>
-                <div className="text-left min-w-0">
-                  <p className="text-sm font-medium text-foreground truncate">{c.name}</p>
-                  <p className="text-xs text-muted-foreground truncate">{c.relationship}</p>
-                </div>
-              </motion.button>
+                <button aria-label="Delete chat" className="opacity-0 group-hover:opacity-100" onClick={(e) => { e.stopPropagation(); deleteChat(c.id); }}><Trash2 className="w-3.5 h-3.5 text-muted-foreground" /></button>
+              </div>
             ))}
+            {chats.isSuccess && !chats.data.length && (
+              <div className="p-4 text-sm text-muted-foreground">No conversations yet. <button className="text-palora-purple" onClick={() => navigate("/companions")}>Pick a companion</button></div>
+            )}
           </div>
-        </div>
+        </aside>
 
-        {/* Main chat */}
         <div className="flex-1 flex flex-col min-w-0">
-          {/* Chat header */}
-          <div
-            className="flex items-center justify-between px-5 py-4 border-b border-border/30"
-            style={{
-              background: "linear-gradient(180deg, hsl(var(--card) / .7), hsl(var(--card) / .5))",
-              backdropFilter: "blur(24px)",
-              boxShadow: "0 2px 16px hsl(0 0% 0% / .25), inset 0 -1px 0 hsl(var(--border) / .3)",
-            }}
-          >
-            <div className="flex items-center gap-3">
-              <div className={`w-10 h-10 rounded-full bg-gradient-to-br ${companion.color} flex items-center justify-center text-lg shadow-glow-sm`}>{companion.emoji}</div>
-              <div>
-                <p className="font-semibold text-sm text-foreground">{companion.name}</p>
-                <p className="text-xs text-palora-teal flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-palora-teal" />
-                  Active now
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="flex items-center glass rounded-full px-2 py-1 mr-2 gap-1 border border-border/20">
-                <button 
-                  onClick={toggleMute}
-                  className={`p-1.5 rounded-full transition-colors ${isMuted ? "text-muted-foreground" : "text-palora-purple"}`}
-                >
-                  {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-                </button>
-                {(isPlaying || audioLoading) && (
-                  <button 
-                    onClick={togglePlayback}
-                    className="p-1.5 rounded-full text-palora-blue hover:bg-muted/40 transition-colors"
-                  >
-                    {audioLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : (isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />)}
-                  </button>
-                )}
-                {isSpeaking && (
-                  <span className="text-[10px] font-medium text-palora-purple pr-2 animate-pulse">Speaking...</span>
-                )}
-              </div>
-              <button className="btn-ghost text-xs px-3 py-2 gap-1.5"><Phone className="w-3.5 h-3.5" />Call</button>
-              <button onClick={() => setShowInfo(!showInfo)} className={`btn-ghost text-xs px-3 py-2 gap-1.5 ${showInfo ? "border-palora-purple/40" : ""}`}><Info className="w-3.5 h-3.5" /></button>
-            </div>
-          </div>
-
-          <div className="flex flex-1 overflow-hidden">
-            {/* Messages */}
-            <div className="flex-1 overflow-y-auto p-5 space-y-4 scrollbar-thin">
-              {messages.map((msg, i) => (
-                <motion.div
-                  key={i}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className={`flex items-end gap-2 ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-                >
-                  {(msg.role === "assistant" || msg.role === "ai") && (
-                    <div className={`w-8 h-8 rounded-full bg-gradient-to-br ${companion.color || 'from-palora-purple to-palora-blue'} flex items-center justify-center text-sm shrink-0`}>{companion.emoji || '👤'}</div>
-                  )}
-                  <div className={`max-w-xs md:max-w-md px-4 py-3 text-sm leading-relaxed ${msg.role === "user" ? "chat-bubble-user text-white" : "chat-bubble-ai text-foreground"}`}>
-                    {msg.content || msg.text}
-                  </div>
-                </motion.div>
-              ))}
-              {typing && (
-                <div className="flex items-end gap-2 justify-start">
-                  <div className="w-8 h-8 rounded-full bg-gradient-purple-blue flex items-center justify-center text-xs shrink-0 shadow-glow-sm">🤖</div>
-                  <div className="chat-bubble-ai px-4 py-3 flex items-center gap-1.5">
-                    <span className="typing-dot w-2 h-2 rounded-full bg-palora-purple" />
-                    <span className="typing-dot w-2 h-2 rounded-full bg-palora-blue" />
-                    <span className="typing-dot w-2 h-2 rounded-full bg-palora-pink" />
-                  </div>
+          {!chat ? (
+            <div className="flex-1 flex items-center justify-center text-muted-foreground">{chats.isLoading ? "Loading…" : "Select a conversation"}</div>
+          ) : (
+            <>
+              <header className="flex items-center justify-between px-5 py-3 pr-20 border-b border-border/30 glass-strong">
+                <div className="flex items-center gap-3">
+                  <CompanionAvatar name={chat.companion_name} />
+                  <div><p className="font-semibold text-sm">{chat.companion_name}</p><p className="text-xs text-muted-foreground capitalize">{comp?.relationship}</p></div>
                 </div>
-              )}
-              <div ref={endRef} />
-            </div>
-
-            {/* Info panel */}
-            <AnimatePresence>
-              {showInfo && (
-                <motion.div
-                  initial={{ width: 0, opacity: 0 }}
-                  animate={{ width: 240, opacity: 1 }}
-                  exit={{ width: 0, opacity: 0 }}
-                  className="border-l border-border/40 overflow-hidden"
-                >
-                  <div className="w-60 p-5">
-                    <div className="text-center mb-5">
-                      <div className={`w-16 h-16 rounded-2xl bg-gradient-to-br ${companion.color} flex items-center justify-center text-3xl mx-auto shadow-glow mb-3`}>{companion.emoji}</div>
-                      <h3 className="font-display font-bold text-base text-foreground">{companion.name}</h3>
-                      <p className="text-xs text-muted-foreground">{companion.relationship}</p>
-                    </div>
-                    <div className="space-y-3">
-                      <div className="glass rounded-xl p-3">
-                        <p className="text-xs text-muted-foreground mb-1">Personality</p>
-                        <div className="flex flex-wrap gap-1">
-                          {(companion.personality ? companion.personality.split(",") : ["Friendly"]).map((t: string) => (
-                            <span key={t} className="text-xs glass rounded-full px-2 py-0.5 text-palora-purple">{t.trim()}</span>
-                          ))}
+                <div className="flex gap-2">
+                  <button title="New conversation" onClick={newChat} className="btn-ghost p-2 rounded-lg"><Plus className="w-4 h-4" /></button>
+                  <button title="What they remember" onClick={() => setShowInfo(!showInfo)} className={`btn-ghost p-2 rounded-lg ${showInfo ? "text-palora-purple" : ""}`}><Brain className="w-4 h-4" /></button>
+                  <button title="Voice call" onClick={() => navigate(`/voice-call?id=${chat.companion_id}&chat=${chat.id}`)} className="btn-ghost p-2 rounded-lg"><Phone className="w-4 h-4" /></button>
+                </div>
+              </header>
+              <div className="flex flex-1 min-h-0">
+                <div className="flex-1 overflow-y-auto scrollbar-thin px-5 py-4 space-y-3">
+                  {hasMore && <button onClick={loadOlder} className="block mx-auto text-xs text-palora-purple">Load earlier messages</button>}
+                  {loading && <p className="text-center text-muted-foreground text-sm">Loading…</p>}
+                  {messages.map((m) => (
+                    <div key={m.id} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
+                      <div className={`max-w-[75%] px-4 py-2.5 rounded-2xl text-sm whitespace-pre-wrap ${m.role === "user" ? "chat-bubble-user" : "chat-bubble-ai"}`}>
+                        {m.kind !== "message" && m.role === "assistant" && <p className="text-[10px] uppercase tracking-wide text-palora-purple mb-1">{m.kind === "checkin" ? "check-in" : m.kind}</p>}
+                        {m.content || (m.pending && <Loader2 className="w-4 h-4 animate-spin" />)}
+                        <div className="flex items-center gap-2 mt-1 text-[10px] opacity-60">
+                          <span>{m.modality === "voice" ? "🎙 " : ""}{new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+                          {m.role === "assistant" && !m.pending && (
+                            <button aria-label="Play voice" onClick={() => play(m)}>{playing === m.id ? <Square className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}</button>
+                          )}
                         </div>
                       </div>
-                      <div className="glass rounded-xl p-3">
-                        <div className="flex items-center gap-1.5 mb-1">
-                          <BookOpen className="w-3 h-3 text-palora-pink" />
-                          <p className="text-xs text-muted-foreground">Memories</p>
-                        </div>
-                        <p className="text-xs text-foreground font-medium">{companionMemoriesCount} memories saved</p>
-                      </div>
                     </div>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-
-          {/* Input */}
-          <div className="px-5 py-4 border-t border-border/30"
-            style={{ background: "linear-gradient(180deg, transparent, hsl(var(--background) / .6))" }}
-          >
-            <div className="flex items-end gap-3">
-              <div
-                className="flex-1 rounded-2xl px-4 py-3 flex items-center gap-3"
-                style={{
-                  background: "linear-gradient(160deg, hsl(var(--card) / .7), hsl(var(--card) / .5))",
-                  border: "1px solid hsl(var(--border) / .6)",
-                  boxShadow: "inset 0 2px 6px hsl(0 0% 0% / .35), inset 0 1px 2px hsl(0 0% 0% / .25)",
-                  backdropFilter: "blur(20px)",
-                }}
-              >
-                <button className="text-muted-foreground hover:text-foreground transition-colors"><Smile className="w-5 h-5" /></button>
-                <input
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && handleSendMessage()}
-                  placeholder={`Message ${companion.name}...`}
-                  className="flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
-                />
-                <button className="text-muted-foreground hover:text-foreground transition-colors"><Mic className="w-5 h-5" /></button>
-                <button className="text-muted-foreground hover:text-foreground transition-colors"><ImageIcon className="w-5 h-5" /></button>
+                  ))}
+                  <div ref={endRef} />
+                </div>
+                {showInfo && (
+                  <aside className="w-72 border-l border-border/30 p-4 overflow-y-auto scrollbar-thin space-y-4 text-sm">
+                    <div><p className="font-semibold mb-1">Used in the last reply</p>
+                      {memoriesUsed.length ? memoriesUsed.map((m) => <p key={m.id} className="text-xs text-muted-foreground glass rounded-lg p-2 mb-1">{m.content}</p>) : <p className="text-xs text-muted-foreground">No memories needed.</p>}
+                    </div>
+                    {!!comp?.open_threads.length && <div><p className="font-semibold mb-1">Might follow up on</p>{comp.open_threads.map((t) => <p key={t} className="text-xs text-muted-foreground">• {t}</p>)}</div>}
+                    {comp?.relationship_summary && <div><p className="font-semibold mb-1">Your story so far</p><p className="text-xs text-muted-foreground">{comp.relationship_summary}</p></div>}
+                    <button onClick={() => navigate("/memories")} className="text-xs text-palora-purple">Manage {comp?.memory_count ?? 0} memories →</button>
+                  </aside>
+                )}
               </div>
-              <motion.button
-                whileHover={{ scale: 1.08, translateY: -2 }}
-                whileTap={{ scale: 0.93, translateY: 1 }}
-                onClick={handleSendMessage}
-                className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
-                style={{
-                  background: "linear-gradient(135deg, hsl(var(--purple)), hsl(var(--blue)))",
-                  boxShadow: "0 4px 14px hsl(var(--purple) / .5), 0 2px 4px hsl(0 0% 0% / .4), inset 0 1px 0 hsl(0 0% 100% / .2)",
-                }}
-              >
-                <Send className="w-4 h-4 text-white" />
-              </motion.button>
-            </div>
-          </div>
+              <div className="p-4 border-t border-border/30">
+                <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); send(); }}>
+                  <textarea rows={1} value={input} maxLength={4000} onChange={(e) => setInput(e.target.value)} placeholder={`Message ${chat.companion_name}…`}
+                    onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
+                    className="input-3d flex-1 rounded-xl px-4 py-3 text-sm resize-none max-h-40" />
+                  <button type="submit" aria-label="Send" disabled={sending || !input.trim()} className="btn-primary px-4 rounded-xl disabled:opacity-50">
+                    {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                  </button>
+                </form>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </DashboardLayout>

@@ -1,9 +1,10 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Sparkles, Eye, EyeOff, ArrowRight, ArrowLeft } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { login, signup } from "@/services/api";
+import { useAuth } from "@/lib/auth";
+import { errMsg } from "@/lib/api";
 
 export default function Auth() {
   const [searchParams] = useSearchParams();
@@ -23,31 +24,25 @@ export default function Auth() {
     setTab(searchParams.get("tab") === "signup" ? "signup" : "login");
   }, [searchParams]);
 
+  const auth = useAuth();
+  const location = useLocation();
+  const dest = (location.state as { from?: string } | null)?.from || "/dashboard";
+
+  useEffect(() => { if (auth.user) navigate(dest, { replace: true }); }, [auth.user, dest, navigate]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (tab === "signup") {
+      if (password.length < 8) return toast({ title: "Password too short", description: "Use at least 8 characters.", variant: "destructive" });
+      if (password !== confirmPassword) return toast({ title: "Error", description: "Passwords do not match", variant: "destructive" });
+    }
     setIsLoading(true);
-
     try {
-      if (tab === "signup") {
-        if (password !== confirmPassword) {
-          toast({ title: "Error", description: "Passwords do not match", variant: "destructive" });
-          setIsLoading(false);
-          return;
-        }
-        await signup({ name, email, password });
-        toast({ title: "Success", description: "Account created successfully. Please log in." });
-        setTab("login");
-      } else {
-        await login({ email, password });
-        toast({ title: "Success", description: "Logged in successfully" });
-        navigate("/dashboard");
-      }
-    } catch (error: any) {
-      toast({
-        title: "Error",
-        description: error.message || "Authentication failed",
-        variant: "destructive",
-      });
+      if (tab === "signup") await auth.signup(email, password, name || undefined);
+      else await auth.login(email, password);
+      navigate(dest, { replace: true });
+    } catch (error) {
+      toast({ title: "Error", description: errMsg(error), variant: "destructive" });
     } finally {
       setIsLoading(false);
     }

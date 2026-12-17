@@ -236,7 +236,7 @@ def test_mood_insights(client, db):
     send(client, h, chat["id"], "I feel so lonely and sad tonight")
     send(client, h, chat["id"], "I got the job and I am so happy today")
     m = client.get("/insights/mood?days=7", headers=h).json()
-    assert m["total"] == 2 and set(m["distribution"]) == {"sadness", "joy"}
+    assert m["total"] == 2 and set(m["distribution"]) == {"loneliness", "joy"}
 
 
 def test_internal_tick_auth(client):

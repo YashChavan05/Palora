@@ -50,8 +50,9 @@ class Settings(BaseSettings):
     worker_interval_seconds: int = 60
 
     # ── AI models ───────────────────────────────────────────────────────────
-    llm_model: str = "llama-3.3-70b-versatile"
-    llm_extract_model: str = "llama-3.3-70b-versatile"
+    llm_model: str = "openai/gpt-oss-120b"
+    llm_extract_model: str = "openai/gpt-oss-20b"  # separate Groq rate-limit bucket from chat
+    llm_reasoning_effort: str = "medium"  # gpt-oss: "medium" follows persona/memory rules faithfully at ~1-2 s
     stt_model: str = "whisper-large-v3-turbo"
     tts_model: str = "eleven_turbo_v2_5"
     default_voice_id: str = "EXAVITQu4vr4xnSDxMaL"

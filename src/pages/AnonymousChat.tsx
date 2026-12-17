@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Send, ArrowLeft, Brain, Smile, Mic, ImageIcon, Sparkles } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { sendAnonymousMessage } from "@/services/api";
+import { api, errMsg } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 
 interface Message {
@@ -18,6 +18,7 @@ export default function AnonymousChat() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [isTyping, setIsTyping] = useState(false);
+  const [sessionId, setSessionId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -34,7 +35,8 @@ export default function AnonymousChat() {
     setIsTyping(true);
 
     try {
-      const res = await sendAnonymousMessage(currentInput);
+      const res = await api.anonymous(currentInput, sessionId);
+      setSessionId(res.session_id);
       
       const aiMessage: Message = {
         role: "assistant",
@@ -43,10 +45,10 @@ export default function AnonymousChat() {
       };
 
       setMessages((prev) => [...prev, aiMessage]);
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: "Error",
-        description: error.message || "Failed to send message",
+        description: errMsg(error),
         variant: "destructive",
       });
     } finally {

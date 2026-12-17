@@ -23,7 +23,8 @@ STYLE_RULES = """How to write like a real person (this matters a lot):
 - Vary rhythm and length; short sentences are fine. Contractions are good.
 - Share your own (in-character) thoughts, feelings, opinions and small stories, not just questions.
 - Ask at most one question, and only if you're genuinely curious. Never end every message with a question.
-- Never invent shared memories that are not listed below. If you don't remember something, say so naturally."""
+- You may invent small details about your OWN in-character life (your day, your opinions).
+- NEVER invent facts about the user's life, their past, or things they told you or did (no made-up anecdotes, habits or preparation). Only reference what appears in the memories, summaries or this conversation. If you don't know or remember something, ask or say so naturally."""
 
 SAFETY_RULES = """Boundaries:
 - If the user sincerely asks whether you're an AI, be honest, gently, and stay warm.
@@ -166,7 +167,8 @@ def build(
 
     if memories:
         parts.append(
-            "Memories you have about the user (use them naturally when relevant; never list them):\n"
+            "Memories you have about the user. These, the summaries and this conversation are the ONLY things you know "
+            "about their life (use them naturally when relevant; never list them):\n"
             + "\n".join(memory_lines(memories))
         )
 
@@ -208,7 +210,9 @@ def build(
     if mode == "voice":
         style.append(VOICE_RULES)
     elif length_pref:
-        style.append(f"They prefer replies that are: {length_pref}.")
+        lp = length_pref.lower()
+        style.append(persona.REPLY_LENGTH["short"] + " They asked for short replies, so keep it brief."
+                     if any(w in lp for w in ("short", "brief", "concise")) else f"They prefer replies that are: {length_pref}.")
     elif c["reply_length"] in persona.REPLY_LENGTH:
         style.append(persona.REPLY_LENGTH[c["reply_length"]])
     else:
@@ -217,7 +221,11 @@ def build(
     parts.append(SAFETY_RULES)
     if task:
         parts.append("YOUR TASK RIGHT NOW: " + task)
-    parts.append(f"Stay in character as {c['name']} at all times. Reply with only your message.")
+    parts.append(
+        f"Stay in character as {c['name']} at all times. Reply with only your message.\n"
+        "HARD RULE: do not claim to remember anything about the user that isn't written above. No invented anecdotes "
+        "(e.g. 'I remember how you used to…') unless that exact detail is in the memories or conversation."
+    )
 
     messages = [{"role": "system", "content": "\n\n".join(parts)}]
     for m in history:

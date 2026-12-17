@@ -130,13 +130,14 @@ Return a JSON object with exactly these keys:
 }
 
 Rules:
-- Memories are durable facts about the USER (and the people/pets/places in their life), written in third person starting with "User" or the person's name, e.g. "User's sister Priya lives in Pune". One fact per memory. Never store greetings, small talk, or things the companion said.
+- Memories are durable facts about the USER (and the people/pets/places in their life), written in third person starting with "User" or the person's name, e.g. "User's sister Priya lives in Pune". One fact per memory. Never store greetings, small talk, or things the companion said. Don't assume the user's gender: write "User" or "they", never "he/she/his/her" for the user.
 - type is one of: fact, preference, person, event, experience, emotional, goal, date, routine, other.
 - importance: 9-10 life-defining (loss, illness, family, core identity), 6-8 meaningful (job, relationships, goals), 3-5 everyday preferences, 1-2 trivia.
 - Temporary states ("I'm sick today", "I'm at the airport") get expires_in_days (1-14). Permanent facts use null.
 - If the user corrects or updates something in EXISTING MEMORIES, use "update" with that id (or "delete" if it is no longer true). Don't add a duplicate of an existing memory.
 - entities: lowercase names of people, pets, places, organisations, events involved.
-- events: only concrete future plans with a time you can resolve (use the current date/time given). "remind": true when the user would benefit from a reminder before it (exams, appointments, interviews, flights) or asked for one. "follow_up": true when it's worth asking how it went afterwards. If no time of day is given, use 09:00 for reminders.
+- events: only concrete future plans with a time you can resolve (use the current date/time given; "this Friday" means the coming Friday). Never repeat an event listed in ALREADY SCHEDULED.
+- If the user asks to be reminded to prepare for an important date (e.g. plan a birthday), also add an event a few days before that date at 10:00 with remind true. "remind": true when the user would benefit from a reminder before it (exams, appointments, interviews, flights) or asked for one. "follow_up": true when it's worth asking how it went afterwards. If no time of day is given, use 09:00 for reminders.
 - important_dates: recurring yearly dates (birthdays, anniversaries, death anniversaries).
 - emotion: the user's emotion in this message, one of: EMOTIONS. Use "neutral" when there's no clear emotion.
 - preferences: only explicit or clearly implied preferences about how the companion should talk to them.
@@ -159,12 +160,15 @@ def run(
     open_threads: list[str],
     local_now: datetime,
     companion_name: str,
+    scheduled: list[str] | None = None,
 ) -> Extraction:
+    scheduled = scheduled or []
     convo = "\n".join(f"{'User' if m.get('role') == 'user' else companion_name}: {m['content']}" for m in history[-6:])
     user_prompt = (
         f"Current date/time for the user: {local_now.strftime('%A %Y-%m-%d %H:%M')} ({local_now.tzname()})\n\n"
         f"EXISTING MEMORIES:\n{_existing_block(existing_memories)}\n\n"
         f"CURRENT OPEN THREADS:\n" + ("\n".join(f"- {t}" for t in open_threads) or "(none)") + "\n\n"
+        f"ALREADY SCHEDULED:\n" + ("\n".join(f"- {e}" for e in scheduled) or "(none)") + "\n\n"
         f"RECENT CONVERSATION:\n{convo or '(start of conversation)'}\n\n"
         f"LATEST EXCHANGE:\nUser: {user_text}\n{companion_name}: {assistant_text}"
     )
@@ -230,7 +234,8 @@ def apply(
             elif op.op == "update" and op.id in known and op.content:
                 mem = known[op.id]
                 if not mem.get("pinned"):
-                    memory_engine.update_memory(db, mem, {"content": op.content}, now)
+                    memory_engine.update_memory(
+                        db, mem, {"content": op.content, "entities": op.entities or mem.get("entities") or []}, now)
                     stats["memories_updated"] += 1
             elif op.op == "delete" and op.id in known:
                 mem = known[op.id]
@@ -254,10 +259,12 @@ def apply(
         title = ev.title.strip()[:160]
         if not title:
             continue
-        window = {"$gte": event_at - timedelta(hours=3), "$lte": event_at + timedelta(hours=3)}
+        window = {"$gte": event_at - timedelta(days=7), "$lte": event_at + timedelta(days=7)}
         siblings = list(db.scheduled_events.find({"user_id": uid, "companion_id": cid, "event_at": window,
                                                   "status": {"$in": ["pending", "processing"]}}))
-        if any(_norm_title(s["title"]) == _norm_title(title) for s in siblings):
+        nt = _norm_title(title)
+        if any(_norm_title(s["title"]) == nt or nt in _norm_title(s["title"]) or _norm_title(s["title"]) in nt
+               for s in siblings):
             continue
         base = {"user_id": uid, "companion_id": cid, "chat_id": chat_id, "title": title, "event_at": event_at,
                 "status": "pending", "attempts": 0, "created_at": now, "source_message_id": user_message_id}

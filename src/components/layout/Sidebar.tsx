@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import { useAuth } from "@/lib/auth";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   LayoutDashboard,
@@ -12,14 +12,18 @@ import {
   ChevronLeft,
   ChevronRight,
   LogOut,
+  MessageCircle,
+  HeartPulse,
 } from "lucide-react";
 
 const navItems = [
   { icon: LayoutDashboard, label: "Dashboard",        to: "/dashboard" },
   { icon: Users,           label: "My Companions",    to: "/companions" },
+  { icon: MessageCircle,   label: "Chats",            to: "/chat" },
   { icon: PlusCircle,      label: "Create Companion", to: "/create-companion" },
   { icon: BookOpen,        label: "Memories",         to: "/memories" },
   { icon: Phone,           label: "Voice Calls",      to: "/voice-call" },
+  { icon: HeartPulse,      label: "Mood Insights",    to: "/insights" },
   { icon: Settings,        label: "Settings",         to: "/settings" },
 ];
 
@@ -30,7 +34,7 @@ interface SidebarProps {
 
 export function Sidebar({ collapsed, setCollapsed }: SidebarProps) {
   const location = useLocation();
-  const navigate  = useNavigate();
+  const { logout } = useAuth();
 
   return (
     <motion.aside
@@ -113,7 +117,7 @@ export function Sidebar({ collapsed, setCollapsed }: SidebarProps) {
       {/* Sign out */}
       <div className="border-t border-border/30 p-3">
         <button
-          onClick={() => navigate("/")}
+          onClick={logout}
           className={`nav-link w-full ${collapsed ? "justify-center px-2" : ""}`}
           title={collapsed ? "Sign Out" : undefined}
         >

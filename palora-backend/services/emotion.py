@@ -8,6 +8,7 @@ Two layers:
    richer emotion set, an intensity and a cause, and overwrites the log entry.
 """
 import logging
+import re
 import threading
 import warnings
 from pathlib import Path
@@ -32,7 +33,18 @@ VALENCE = {
 }
 EMOTIONS = sorted(VALENCE)
 
-_MIN_CONFIDENCE = 0.5
+_MIN_CONFIDENCE = 0.65
+
+# Clear emotional cues the 6-class dataset model handles poorly (it has no anxiety/loneliness/grief classes).
+_LEXICON = [
+    ("grief", r"\b(passed away|funeral|grieving|grief|lost my (mom|dad|mother|father|wife|husband|son|daughter|brother|sister|friend))\b"),
+    ("anxiety", r"\b(nervous|anxious|anxiety|worried|worrying|panic(king)?|stressed out|overthinking|dread(ing)?)\b"),
+    ("loneliness", r"\b(lonely|alone|no one to talk|nobody (cares|understands)|isolated)\b"),
+    ("sadness", r"\b(i (really |so |still )?miss|missing (him|her|them|you|my)|miss (him|her|them|you)|heartbroken|depressed|crying|cried|so sad)\b"),
+    ("stress", r"\b(overwhelmed|burn(ed|t) out|exhausted|too much work|deadline)\b"),
+    ("excitement", r"\b(can'?t wait|so excited|thrilled|pumped)\b"),
+    ("gratitude", r"\b(thank you so much|grateful|thankful)\b"),
+]
 
 _model = None
 _vectorizer = None
@@ -63,6 +75,9 @@ def classify(text: str) -> dict:
     neutral = {"label": "neutral", "confidence": 1.0, "valence": 0.0, "intensity": 0.0, "source": "classifier"}
     if len(text.split()) < 3:
         return neutral
+    for label, pattern in _LEXICON:
+        if re.search(pattern, text.lower()):
+            return {"label": label, "confidence": 0.9, "valence": VALENCE[label], "intensity": 0.7, "source": "lexicon"}
     try:
         model, vec = _load()
         probs = model.predict_proba(vec.transform([text.lower()]))[0]
