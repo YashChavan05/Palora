@@ -136,6 +136,7 @@ def build(
     user_message_id: str | None = None,
     emotion: dict | None = None,
     memories: list[dict] | None = None,
+    knowledge: list[dict] | None = None,
     prosody: dict | None = None,
     task: str | None = None,
     now: datetime | None = None,
@@ -171,6 +172,10 @@ def build(
             "about their life (use them naturally when relevant; never list them):\n"
             + "\n".join(memory_lines(memories))
         )
+
+    if knowledge:
+        parts.append("From the user's personal notes/documents (facts they gave you; use when relevant):\n"
+                     + "\n".join(f"- [{k['title']}] {k['content']}" for k in knowledge))
 
     prefs = companion.get("learned_preferences") or []
     if prefs:

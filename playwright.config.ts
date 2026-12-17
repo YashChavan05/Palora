@@ -1,10 +1,9 @@
-import { createLovableConfig } from "lovable-agent-playwright-config/config";
+import { defineConfig } from "@playwright/test";
 
-export default createLovableConfig({
-  // Add your custom playwright configuration overrides here
-  // Example:
-  // timeout: 60000,
-  // use: {
-  //   baseURL: 'http://localhost:3000',
-  // },
+// Run the backend first (see README), then: npx playwright install chromium && npm run test:e2e
+export default defineConfig({
+  testDir: "e2e",
+  timeout: 60_000,
+  use: { baseURL: process.env.E2E_BASE_URL ?? "http://localhost:8080", trace: "retain-on-failure" },
+  webServer: { command: "npm run dev", url: "http://localhost:8080", reuseExistingServer: true, timeout: 60_000 },
 });

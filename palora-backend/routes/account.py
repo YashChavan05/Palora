@@ -9,13 +9,13 @@ from pydantic import BaseModel
 
 from core import ratelimit
 from core.security import get_current_user, verify_password
-from core.utils import as_utc, get_zone, public, utcnow
+from core.utils import as_utc, get_zone, new_id, public, utcnow
 from database import get_db
 from routes.companions import delete_companion_data
 from services.user_settings import effective
 
 router = APIRouter()
-USER_COLLECTIONS = ("companions", "chats", "messages", "memories", "scheduled_events", "important_dates",
+USER_COLLECTIONS = ("push_subscriptions", "companions", "chats", "messages", "memories", "scheduled_events", "important_dates",
                     "emotion_logs", "notifications")
 
 
@@ -86,3 +86,28 @@ def mood(days: int = Query(30, ge=1, le=365), companion_id: str | None = None,
     return {"daily": daily, "distribution": dict(labels.most_common()), "highlights": highlights,
             "average_valence": round(sum(vals) / len(vals), 3) if vals else None, "trend": round(trend, 3),
             "total": len(logs)}
+
+
+class PushSub(BaseModel):
+    endpoint: str
+    keys: dict
+
+
+@router.get("/push/public-key")
+def push_key():
+    from core.config import get_settings
+    return {"key": get_settings().vapid_public_key or None}
+
+
+@router.post("/push/subscribe")
+def push_subscribe(sub: PushSub, user=Depends(get_current_user), db=Depends(get_db)):
+    db.push_subscriptions.update_one({"endpoint": sub.endpoint},
+                                     {"$set": {"user_id": user["_id"], "subscription": sub.model_dump(), "updated_at": utcnow()},
+                                      "$setOnInsert": {"_id": new_id()}}, upsert=True)
+    return {"message": "subscribed"}
+
+
+@router.post("/push/unsubscribe")
+def push_unsubscribe(sub: PushSub, user=Depends(get_current_user), db=Depends(get_db)):
+    db.push_subscriptions.delete_one({"endpoint": sub.endpoint, "user_id": user["_id"]})
+    return {"message": "unsubscribed"}

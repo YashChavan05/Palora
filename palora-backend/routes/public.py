@@ -58,6 +58,16 @@ def health(db=Depends(get_db)):
         raise HTTPException(503, "Database unavailable")
 
 
+@router.get("/internal/metrics")
+def metrics_(x_cron_secret: str = Header(default="")):
+    from core import metrics
+
+    secret = get_settings().cron_secret
+    if not secret or not hmac.compare_digest(x_cron_secret.encode(), secret.encode()):
+        raise HTTPException(404, "Not found")
+    return metrics.snapshot()
+
+
 @router.post("/internal/tick")
 def tick(x_cron_secret: str = Header(default=""), db=Depends(get_db)):
     secret = get_settings().cron_secret

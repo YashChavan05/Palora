@@ -11,7 +11,7 @@ from datetime import datetime
 from pymongo import DESCENDING, ReturnDocument
 
 from core.utils import as_utc, new_id, truncate, utcnow
-from services import background, context_builder, extraction, llm, memory_engine, summarizer
+from services import knowledge, background, context_builder, extraction, llm, memory_engine, summarizer
 from services import emotion as emotion_svc
 from services.user_settings import effective, local_now
 
@@ -126,6 +126,7 @@ def prepare_turn(db, *, user: dict, companion: dict, chat: dict, text: str, moda
     messages = context_builder.build(
         db, user=user, companion=companion, chat=fresh_chat, mode="voice" if modality == "voice" else "text",
         user_text=text, user_message_id=user_msg["_id"], emotion=emo, memories=memories, prosody=prosody, now=now,
+        knowledge=knowledge.search(db, user_id=user["_id"], companion_id=companion["_id"], query=text),
     )
     db.companions.update_one({"_id": companion["_id"]}, {"$set": {"last_user_message_at": now}})
     return Turn(user=user, companion=companion, chat=fresh_chat, user_message=user_msg, emotion=emo,

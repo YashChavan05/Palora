@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     access_token_minutes: int = 60 * 24 * 7
 
     # ── Background work / proactive companion ───────────────────────────────
+    vapid_public_key: str = ""   # Web Push (notifications when the app is closed)
+    vapid_private_key: str = ""
+    vapid_subject: str = "mailto:admin@example.com"
     cron_secret: str = ""  # enables POST /internal/tick when set
     enable_worker: bool = True
     worker_interval_seconds: int = 60

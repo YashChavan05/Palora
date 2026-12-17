@@ -32,6 +32,7 @@ numpy==2.1.3
 scikit-learn==1.5.2
 joblib==1.5.1
 tzdata==2025.2
+pywebpush==2.0.3
 
 # ── Semantic memory embeddings (ONNX, CPU, ~150 MB RAM) ───────────────────────
 fastembed==0.7.3

@@ -40,6 +40,7 @@ class SettingsIn(BaseModel):
     quiet_start: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     quiet_end: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     browser_notifications: bool | None = None
+    push_notifications: bool | None = None
     voice_autoplay: bool | None = None
     call_sounds: bool | None = None
     memory_learning: bool | None = None

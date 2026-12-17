@@ -50,7 +50,7 @@ const json = (method: string, body?: unknown): RequestInit => ({ method, body: b
 // ── Types ───────────────────────────────────────────────────────────────────
 export interface Settings {
   timezone: string; notifications: boolean; reminders: boolean; followups: boolean; important_dates: boolean;
-  daily_checkin: boolean; checkin_time: string; checkin_companion_id: string | null; quiet_hours_enabled: boolean;
+  daily_checkin: boolean; push_notifications: boolean; checkin_time: string; checkin_companion_id: string | null; quiet_hours_enabled: boolean;
   quiet_start: string; quiet_end: string; browser_notifications: boolean; voice_autoplay: boolean;
   call_sounds: boolean; memory_learning: boolean; private_previews: boolean;
 }
@@ -128,6 +128,12 @@ export const api = {
   },
   removeVoice: (id: string) => request<Companion>(`/companions/${id}/voice`, json("DELETE")),
   deleteCompanion: (id: string) => request(`/companions/${id}`, json("DELETE")),
+  knowledge: (id: string) => request<KnowledgeDoc[]>(`/companions/${id}/knowledge`),
+  addKnowledge: (id: string, title: string, text: string, file?: File | null) => {
+    const f = new FormData(); f.append("title", title); f.append("text", text); if (file) f.append("file", file);
+    return request<KnowledgeDoc>(`/companions/${id}/knowledge`, { method: "POST", body: f });
+  },
+  deleteKnowledge: (id: string, doc: string) => request(`/companions/${id}/knowledge/${doc}`, json("DELETE")),
 
   chats: (companionId?: string) => request<Chat[]>(`/chats${companionId ? `?companion_id=${companionId}` : ""}`),
   chat: (id: string) => request<Chat>(`/chats/${id}`),
@@ -168,6 +174,9 @@ export const api = {
 
   notifications: () => request<{ items: Notification[]; unread: number }>("/notifications"),
   markRead: (ids?: string[]) => request("/notifications/read", json("POST", ids ?? null)),
+  pushKey: () => request<{ key: string | null }>("/push/public-key"),
+  pushSubscribe: (sub: PushSubscriptionJSON) => request("/push/subscribe", json("POST", sub)),
+  pushUnsubscribe: (sub: PushSubscriptionJSON) => request("/push/unsubscribe", json("POST", sub)),
   mood: (days: number, companionId?: string) =>
     request<Mood>(`/insights/mood?days=${days}${companionId ? `&companion_id=${companionId}` : ""}`),
   anonymous: (message: string, session_id: string | null) =>
@@ -177,6 +186,8 @@ export const api = {
 export const voiceSocketUrl = () => `${API_BASE.replace(/^http/, "ws")}/voice/ws`;
 
 export const MEMORY_TYPES = ["fact", "preference", "person", "event", "experience", "emotional", "goal", "date", "routine", "other"];
+export type KnowledgeDoc = { id: string; title: string; chunks: number; created_at: string };
+
 export const DEFAULT_COMPANION: CompanionInput = {
   name: "", relationship: "friend", age: null, description: "", traits: [], speech_style: "casual", humor: 50,
   emoji_usage: "light", reply_length: "adaptive", interests: [], catchphrases: [], topics_to_avoid: [],
@@ -184,3 +195,12 @@ export const DEFAULT_COMPANION: CompanionInput = {
   voice_settings: { stability: 0.5, similarity_boost: 0.75, style: 0.2, speed: 1 },
 };
 export const errMsg = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong");
+
+/** Starting points for new companions (8.5). */
+export const TEMPLATES: { label: string; emoji: string; data: Partial<CompanionInput> }[] = [
+  { label: "Best friend", emoji: "🤝", data: { relationship: "best friend", traits: ["loyal", "funny", "honest"], speech_style: "casual", humor: 70, emoji_usage: "light", description: "Your ride-or-die who remembers everything and always has your back." } },
+  { label: "Mentor", emoji: "🧭", data: { relationship: "mentor", traits: ["wise", "patient", "direct"], speech_style: "thoughtful", humor: 30, emoji_usage: "none", reply_length: "long", description: "Experienced and calm; helps you think through decisions and grow." } },
+  { label: "Supportive listener", emoji: "🫶", data: { relationship: "friend", traits: ["gentle", "empathetic", "calm"], speech_style: "warm", humor: 20, emoji_usage: "light", description: "Listens without judging and helps you feel heard on hard days." } },
+  { label: "Study buddy", emoji: "📚", data: { relationship: "study partner", traits: ["curious", "encouraging", "organised"], speech_style: "casual", humor: 50, interests: ["learning"], description: "Keeps you accountable, quizzes you, and celebrates your progress." } },
+  { label: "Fitness coach", emoji: "💪", data: { relationship: "coach", traits: ["energetic", "motivating", "direct"], speech_style: "energetic", humor: 40, interests: ["fitness", "nutrition"], description: "Pushes you to show up, tracks your goals, and keeps it fun." } },
+];

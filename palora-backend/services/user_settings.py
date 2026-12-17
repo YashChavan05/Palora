@@ -16,6 +16,7 @@ DEFAULTS: dict = {
     "quiet_start": "22:30",
     "quiet_end": "08:00",
     "browser_notifications": False,
+    "push_notifications": False,  # Web Push to subscribed devices, even when Palora is closed
     "voice_autoplay": False,      # speak companion replies aloud in text chat
     "call_sounds": True,
     "memory_learning": True,      # let companions learn memories/preferences from chats

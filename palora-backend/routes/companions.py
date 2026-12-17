@@ -9,7 +9,7 @@ from core import ratelimit
 from core.security import get_current_user
 from core.utils import new_id, public, utcnow
 from database import get_db
-from services import memory_engine, persona, voice
+from services import knowledge, memory_engine, persona, voice
 
 router = APIRouter()
 MAX_VOICE_BYTES = 15 * 1024 * 1024
@@ -155,7 +155,7 @@ def remove_voice(companion_id: str, user=Depends(get_current_user), db=Depends(g
 
 def delete_companion_data(db, c: dict) -> None:
     q = {"companion_id": c["_id"], "user_id": c["user_id"]}
-    for coll in ("chats", "messages", "memories", "scheduled_events", "important_dates", "emotion_logs", "notifications"):
+    for coll in ("chats", "messages", "memories", "knowledge", "scheduled_events", "important_dates", "emotion_logs", "notifications"):
         db[coll].delete_many(q)
     db.companions.delete_one({"_id": c["_id"]})
     voice.delete_voice(c.get("voice_id"))
@@ -167,3 +167,40 @@ def delete_companion(companion_id: str, user=Depends(get_current_user), db=Depen
     db.users.update_one({"_id": user["_id"], "settings.checkin_companion_id": companion_id},
                         {"$set": {"settings.checkin_companion_id": None}})
     return {"message": "Companion deleted"}
+
+
+class KnowledgeIn(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    text: str = Field(min_length=1, max_length=knowledge.MAX_CHARS)
+
+
+@router.get("/{companion_id}/knowledge")
+def list_knowledge(companion_id: str, user=Depends(get_current_user), db=Depends(get_db)):
+    owned(db, user, companion_id)
+    return knowledge.list_docs(db, user["_id"], companion_id)
+
+
+@router.post("/{companion_id}/knowledge", status_code=201)
+async def add_knowledge(companion_id: str, title: str = Form(""), text: str = Form(""),
+                        file: UploadFile | None = File(None), user=Depends(get_current_user), db=Depends(get_db)):
+    owned(db, user, companion_id)
+    ratelimit.check(f"kb:{user['_id']}", 30, 3600)
+    if file is not None:
+        if not (file.filename or "").lower().endswith((".txt", ".md")):
+            raise HTTPException(400, "Upload a .txt or .md file")
+        raw = await file.read(knowledge.MAX_CHARS * 4 + 1)
+        text, title = raw.decode("utf-8", errors="ignore"), title or os.path.splitext(file.filename)[0]
+    try:
+        body = KnowledgeIn(title=title.strip() or "Note", text=text)
+    except ValidationError as e:
+        raise HTTPException(400, e.errors()[0]["msg"]) from e
+    return await run_in_threadpool(knowledge.add, db, user_id=user["_id"], companion_id=companion_id,
+                                   title=body.title, text=body.text)
+
+
+@router.delete("/{companion_id}/knowledge/{doc_id}")
+def delete_knowledge(companion_id: str, doc_id: str, user=Depends(get_current_user), db=Depends(get_db)):
+    owned(db, user, companion_id)
+    if not db.knowledge.delete_many({"doc_id": doc_id, "user_id": user["_id"], "companion_id": companion_id}).deleted_count:
+        raise HTTPException(404, "Document not found")
+    return {"message": "deleted"}

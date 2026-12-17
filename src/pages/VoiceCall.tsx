@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Mic, MicOff, Phone, PhoneOff, MessageCircle } from "lucide-react";
 import { toast } from "sonner";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
-import { CompanionAvatar } from "@/components/CompanionAvatar";
+import { AnimatedAvatar } from "@/components/CompanionAvatar";
 import { api } from "@/lib/api";
 import { VoiceCall as Call, type CallState } from "@/lib/voiceCall";
 
@@ -71,7 +71,7 @@ export default function VoiceCall() {
             <div className="relative flex items-center justify-center w-56 h-56">
               <div className="absolute inset-0 rounded-full bg-palora-purple/20 transition-transform duration-150" style={{ transform: `scale(${active ? ring : 1})` }} />
               <div className={`absolute inset-4 rounded-full bg-palora-blue/10 ${state === "thinking" ? "animate-pulse" : ""}`} />
-              <CompanionAvatar name={companion.name} size={140} />
+              <AnimatedAvatar name={companion.name} size={140} speaking={state === "speaking"} level={level} />
             </div>
             <div className="text-center space-y-1">
               <h1 className="font-display text-2xl font-bold">{companion.name}</h1>

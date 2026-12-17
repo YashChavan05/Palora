@@ -11,7 +11,7 @@ from datetime import timedelta
 from pymongo import DESCENDING, ReturnDocument
 
 from core.utils import as_utc, new_id, utcnow
-from services import conversation, llm
+from services import conversation, llm, push
 from services.user_settings import effective, in_quiet_hours, local_now, parse_hhmm, quiet_hours_end
 
 log = logging.getLogger("palora.proactive")
@@ -21,6 +21,9 @@ STALE_LOCK = timedelta(minutes=10)
 
 def notify(db, *, user: dict, companion: dict, msg: dict, kind: str, title: str) -> None:
     private = effective(user)["private_previews"]
+    body = "New message" if private else msg["content"][:200]
+    if effective(user)["push_notifications"]:
+        push.send(db, user["_id"], {"title": title, "body": body, "url": f"/chat?id={msg['chat_id']}"})
     db.notifications.insert_one({
         "_id": new_id(), "user_id": user["_id"], "companion_id": companion["_id"], "chat_id": msg["chat_id"],
         "message_id": msg["_id"], "kind": kind, "title": title,

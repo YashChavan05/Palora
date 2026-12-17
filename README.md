@@ -33,278 +33,78 @@ Palora bridges the gap between generic chatbots and emotionally intelligent digi
 
 ---
 
-## ✨ Key Features
+## ✨ Features (v2)
 
-- 🧠 **Persistent Memory Engine** — LLM-powered memory extraction automatically identifies personal facts from conversations and stores them per-companion in MongoDB
-- 🎙️ **Real-Time Voice Conversations** — OpenAI Whisper (tiny, CPU-optimized) transcribes voice input; ElevenLabs `eleven_turbo_v2` synthesizes responses in the companion's cloned voice
-- 💬 **Streaming Text Chat** — Server-Sent token streaming via FastAPI `StreamingResponse` for zero-latency chat feel powered by `llama-3.3-70b-versatile` on Groq
-- 🎭 **Emotion-Aware Responses** — Custom ML pipeline classifies user emotional state from text in real time and conditions the companion's reply tone accordingly
-- 📅 **Proactive Event Reminders** — Background event worker parses natural language mentions of future events, schedules them, and triggers companion-initiated reminders
-- 🕵️ **Anonymous Guest Chat** — Zero-auth entry point lets unauthenticated users experience the AI before signing up, lowering conversion friction
-- 🔐 **JWT Authentication** — Stateless auth with `python-jose`, bcrypt password hashing, and secure token lifecycle management
-- 📱 **Responsive UI** — Mobile-first React + Tailwind design system built on Radix UI primitives with Framer Motion animations
-
----
-
-## 🏗️ Key Architectural Features
-
-### Custom ML Pipeline — Emotion Detection
-
-> Built entirely from scratch without any paid sentiment API.
-
-- **TF-IDF Vectorization** — Text is transformed into a 5,000-feature sparse matrix using `TfidfVectorizer` with English stopword removal, capturing term importance relative to the entire training corpus
-- **Logistic Regression Classifier** — Trained on a labeled emotion dataset (`datasets/text.csv`) with `max_iter=200`, serialized via `joblib` into `ml/emotion_model.pkl` and `ml/vectorizer.pkl`
-- **Lazy Model Loading** — Both the vectorizer and classifier are loaded into memory only on the first prediction request, using a module-level singleton pattern with `warnings.catch_warnings()` to suppress sklearn version noise — critical for surviving Render's 512 MB RAM ceiling
-
-### Digital Signal Processing — Voice Analysis
-
-- **Librosa DSP Pipeline** — Incoming audio is analyzed for **tempo** (via `librosa.beat.beat_track`), **energy** (RMS loudness via `librosa.feature.rms`), and **pitch** (via `librosa.piptrack` filtered by magnitude median)
-- **Human Trait Mapping** — Raw signal values are bucketed into human-readable traits (`slow/normal/fast`, `calm/energetic`, `deep/high`) and injected directly into the LLM prompt to modulate response tone
-- **Bundled FFmpeg Patching** — Whisper's internal `load_audio` is monkey-patched at runtime to use `imageio-ffmpeg`'s bundled binary, eliminating the system-level `ffmpeg` dependency entirely
-
-### Client-Side Voice Activity Detection
-
-- **Browser MediaRecorder API** — Voice input is captured using the Web Audio API's `MediaRecorder` with `audio/webm;codecs=opus` MIME type, chunked, and streamed as a `Blob` to the backend
-- **Adaptive MIME Negotiation** — The frontend detects browser codec support and negotiates the best available format; the backend maps MIME types to file extensions and converts all formats to 16 kHz mono WAV before transcription
-- **Lazy Whisper Initialization** — The Whisper `tiny` model is loaded in-process only on the first voice endpoint call, keeping server cold-start RAM under 100 MB
-
-### Event Intelligence Engine
-
-- **LLM-Powered Temporal Extraction** — The event service sends conversation messages through `llama-3.3-70b-versatile` with a structured prompt that extracts event type, relative time in minutes, and reminder message as a validated JSON payload
-- **Background Worker Thread** — A daemon thread started via `@app.on_event("startup")` polls the MongoDB `events` collection and dispatches companion-initiated reminder messages when `event_time` is reached, without blocking the main ASGI loop
-
----
-
-## 🛠️ Tech Stack
-
-### Frontend
-
-| Technology | Version | Purpose |
-|---|---|---|
-| React | 18.3 | UI component framework |
-| TypeScript | 5.8 | Static typing across the entire frontend |
-| Vite + SWC | 5.4 | Sub-second HMR dev server and optimized production builds |
-| React Router DOM | 6.30 | Client-side SPA routing |
-| TanStack Query | 5.83 | Server state management, caching, and background refetching |
-| Tailwind CSS | 3.4 | Utility-first styling with custom design tokens |
-| Radix UI | Latest | Accessible, unstyled headless component primitives |
-| Framer Motion | 12.36 | Declarative animation and gesture system |
-| React Hook Form + Zod | 7.61 / 3.25 | Type-safe form state management with schema validation |
-| Recharts | 2.15 | Composable charting for analytics views |
-| Lucide React | 0.462 | Consistent icon system |
-
-### Backend & AI Infrastructure
-
-| Technology | Version | Purpose |
-|---|---|---|
-| FastAPI | 0.110 | Async Python web framework with OpenAPI auto-generation |
-| Uvicorn | 0.29 | ASGI server with dynamic `$PORT` binding for Render |
-| MongoDB Atlas | — | Document store for users, companions, chats, memories, events |
-| PyMongo | 4.17 | Synchronous MongoDB driver |
-| Groq API | 0.37 | Ultra-low latency inference for `llama-3.3-70b-versatile` |
-| OpenAI Whisper | 20250625 | On-device speech-to-text (CPU, `tiny` model) |
-| ElevenLabs | 2.39 | Voice cloning and TTS via `eleven_turbo_v2` |
-| scikit-learn | Latest | Logistic Regression emotion classifier |
-| TF-IDF Vectorizer | — | 5,000-feature text vectorization (custom-trained) |
-| Librosa | Latest | Audio DSP — tempo, pitch, and energy extraction |
-| python-jose + bcrypt | 3.5 / 4.0 | JWT token signing and password hashing |
-| Pydantic v2 | 2.13 | Request/response schema validation and serialization |
-| imageio-ffmpeg | 0.6 | Bundled FFmpeg binary — zero system dependency |
-| PyTorch (CPU) | 2.10+cpu | Whisper inference runtime, CPU-only wheel (~200 MB) |
-
----
-
-## 🗂️ Project Structure
-
-```
-palora-companion/
-├── src/                          # React + TypeScript frontend
-│   ├── components/
-│   │   ├── landing/              # Hero, Features, DemoChat, FloatingOrbs
-│   │   ├── layout/               # DashboardLayout, Sidebar
-│   │   └── ui/                   # Full Radix UI component library
-│   ├── pages/                    # Auth, Dashboard, Chat, VoiceCall, Memories
-│   └── services/
-│       └── api.js                # Centralized fetch client (VITE_API_URL)
-│
-├── palora-backend/               # FastAPI Python backend
-│   ├── main.py                   # App factory, CORS, router registration
-│   ├── database.py               # MongoDB connection factory
-│   ├── auth.py                   # JWT decode + current_user dependency
-│   ├── routes/
-│   │   ├── auth.py               # Signup, login, profile, settings
-│   │   ├── companion.py          # Companion CRUD + voice upload
-│   │   ├── chat.py               # Chat sessions + streaming messages
-│   │   ├── memory.py             # Memory CRUD
-│   │   ├── voice_chat.py         # Whisper STT + ElevenLabs TTS pipeline
-│   │   └── anonymous_chat.py     # Unauthenticated guest chat
-│   ├── services/
-│   │   ├── ai_service.py         # Groq LLM + ElevenLabs TTS wrappers
-│   │   ├── emotion_model_service.py  # Lazy sklearn emotion classifier
-│   │   ├── memory_service.py     # LLM-powered memory extraction
-│   │   ├── voice_analysis.py     # Librosa DSP pipeline
-│   │   ├── event_service.py      # LLM temporal event extraction
-│   │   └── event_worker.py       # Background reminder daemon thread
-│   ├── models/
-│   │   └── schemas.py            # Pydantic v2 request/response schemas
-│   └── ml/
-│       ├── train_emotion_model.py  # TF-IDF + Logistic Regression trainer
-│       ├── emotion_model.pkl       # Serialized trained classifier
-│       └── vectorizer.pkl          # Serialized TF-IDF vectorizer
-│
-├── .env.production               # VITE_API_URL for production builds
-├── .env.development              # VITE_API_URL for local development
-├── render.yaml                   # One-click Render deployment config
-└── .python-version               # Pins Python 3.11.9 for Render builds
-```
-
----
-
-## 🚀 Local Installation
-
-### Prerequisites
-
-- Node.js ≥ 18 and npm
-- Python 3.11.x
-- A running MongoDB Atlas cluster (or local MongoDB)
-
-### 1. Clone the repository
-
-```bash
-git clone https://github.com/YashChavan05/Palora.git
-cd Palora
-```
-
-### 2. Frontend setup
-
-```bash
-npm install
-```
-
-Create a `.env.development` file at the project root:
-
-```env
-VITE_API_URL=http://localhost:8000
-```
-
-Start the dev server:
-
-```bash
-npm run dev
-# Vite will serve the app at http://localhost:8080
-```
-
-### 3. Backend setup
-
-```bash
-cd palora-backend
-python -m venv venv
-
-# Windows
-venv\Scripts\activate
-
-# macOS / Linux
-source venv/bin/activate
-
-pip install -r requirements.txt
-```
-
-Create a `.env` file inside `palora-backend/`:
-
-```env
-SECRET_KEY=your-super-secret-jwt-key
-MONGO_URI=mongodb+srv://<user>:<pass>@cluster0.xxxxx.mongodb.net/
-GROQ_API_KEY=your-groq-api-key
-ELEVENLABS_API_KEY=your-elevenlabs-api-key
-CUDA_VISIBLE_DEVICES=-1
-```
-
-### 4. Train the emotion model (first-time only)
-
-```bash
-cd palora-backend
-python ml/train_emotion_model.py
-# Generates: ml/emotion_model.pkl and ml/vectorizer.pkl
-```
-
-### 5. Start the backend
-
-```bash
-uvicorn main:app --reload --port 8000
-# API available at http://localhost:8000
-# Swagger UI at  http://localhost:8000/docs
-```
-
----
-
-## 🌐 Deployment
-
-The project ships with a `render.yaml` at the repo root for one-click deployment on [Render](https://render.com).
-
-| Service | Platform | URL |
-|---|---|---|
-| Frontend | Vercel | https://paloracom.vercel.app |
-| Backend API | Render (Free tier) | https://palora-i44h.onrender.com |
-| Database | MongoDB Atlas | Cluster0 |
-
-**Required environment variables on Render:**
-
-| Key | Description |
+| Area | What it does |
 |---|---|
-| `SECRET_KEY` | Long random string for JWT signing |
-| `MONGO_URI` | MongoDB Atlas connection string |
-| `GROQ_API_KEY` | Groq Console API key |
-| `ELEVENLABS_API_KEY` | ElevenLabs API key |
+| **Memory engine** | Semantic memories (bge-small embeddings) with importance, pinning, expiry, dedup/merge, auto-correction, related memories, rolling chat + relationship summaries, editable in the UI |
+| **Knowledge base** | Upload notes or `.txt/.md` docs per companion; chunked, embedded and retrieved into replies (RAG) |
+| **Emotional intelligence** | Emotion detection (ML classifier + lexicon + LLM), mood log and trends (Insights page), emotion-adaptive replies and voice |
+| **Real-time voice** | WebSocket call with in-browser VAD, barge-in, sentence-pipelined TTS, voice cloning, prosody analysis, shared text/voice context, animated avatar |
+| **Proactive companion** | Reminders + follow-ups from conversation, birthdays/anniversaries, daily check-ins, greetings, quiet hours, in-app + **Web Push** notifications |
+| **Personalisation** | Personality, humour, speech style, reply length, emoji use, custom rules, templates, learned preferences, relationship-aware behaviour |
+| **Security & privacy** | JWT with revocation, rate limits, strict CORS, isolated guest sessions, data export, account deletion |
+| **Quality** | Backend (pytest), frontend (vitest), browser e2e (Playwright), retrieval + response-quality evals, metrics endpoint |
 
-> ⚠️ **Free tier cold start:** Render spins down idle services after 15 minutes. The first request after inactivity takes ~30–60 seconds to wake the instance and lazy-load Whisper.
+## 🛠️ Stack
 
----
+React 18 · Vite · TypeScript · Tailwind · TanStack Query — FastAPI · MongoDB · Groq (`openai/gpt-oss-120b` chat, `gpt-oss-20b` extraction, Whisper STT) · ElevenLabs TTS · fastembed · scikit-learn
 
-## 🔭 Future Roadmap
+## 🚀 Run locally
 
-### Phase 1 — Long-Term Memory with Vector Search
-Replace the current keyword-based memory lookup with **FAISS (Facebook AI Similarity Search)** vector embeddings. Each stored memory will be encoded into a dense 768-dimensional vector using a sentence transformer model. At query time, approximate nearest-neighbor search will surface the top-k semantically relevant memories rather than exact string matches — giving companions a more nuanced, contextually aware recall.
+```powershell
+# Frontend
+npm install
+npm run dev                         # http://localhost:8080
 
-### Phase 2 — Context Window Token Optimization
-Implement a **sliding context window manager** that tracks token counts across the conversation history using `tiktoken`. When the context approaches the model's limit, older messages will be summarized via a dedicated compression prompt and replaced with a compact summary chunk — preserving conversational coherence without truncating important context or incurring unnecessary API cost.
+# Backend
+cd palora-backend
+python -m venv .venv; .venv\Scripts\activate
+pip install -r requirements-dev.txt
+copy .env.example .env              # fill in the values below
+uvicorn main:app --reload --port 8000
+```
 
-### Phase 3 — RAG Architecture for Companion Knowledge
-Integrate a **Retrieval-Augmented Generation (RAG)** pipeline where each companion can be given a custom knowledge base (documents, notes, shared experiences). At inference time, a retriever will query a vector store (FAISS or Pinecone) for relevant passages, inject them into the prompt context window, and ground the companion's responses in verified personal knowledge rather than pure parametric LLM memory.
+### Environment variables (`palora-backend/.env`)
 
-### Phase 4 — Multi-Modal Companion Presence
-- **Real-time avatar lip-sync** using viseme generation from TTS audio output
-- **Sentiment-driven visual expressions** mapped from the emotion classifier output
-- **WebRTC peer connection** for sub-200ms full-duplex voice conversations replacing the current HTTP upload/download cycle
+| Variable | Required | Notes |
+|---|---|---|
+| `SECRET_KEY` | ✅ | 32+ random chars in production |
+| `MONGO_URI`, `MONGO_DB` | ✅ | e.g. `mongodb://localhost:27017`, `palora` |
+| `GROQ_API_KEY` | ✅ | chat, extraction, speech-to-text |
+| `ELEVENLABS_API_KEY` | for voice | starts with `sk_` |
+| `ALLOWED_ORIGINS` | prod | comma-separated frontend URLs |
+| `CRON_SECRET` | prod | protects `/internal/tick` and `/internal/metrics` |
+| `ENABLE_WORKER` | optional | in-process scheduler (default on) |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | for push | generate with `vapid --gen` (py-vapid) |
+| `LLM_MODEL`, `LLM_EXTRACT_MODEL` | optional | Groq model overrides |
 
-### Phase 5 — Companion Marketplace
-- User-exportable companion profiles with shareable personality templates
-- Community rating system and discovery feed
-- **Companion fine-tuning** via LoRA adapters on user-specific conversation datasets
+Frontend: `VITE_API_URL` (defaults to `http://localhost:8000`).
 
----
+## ⏰ Proactive messages in production
 
-## 🤝 Contributing
+Free hosting sleeps when idle, so point any cron service at the tick endpoint every 5 minutes:
 
-Contributions, issues, and feature requests are welcome.
+```
+POST https://<backend>/internal/tick      header  X-Cron-Secret: <CRON_SECRET>
+```
 
-1. Fork the repository
-2. Create a feature branch: `git checkout -b feature/your-feature-name`
-3. Commit your changes: `git commit -m 'feat: add some feature'`
-4. Push to the branch: `git push origin feature/your-feature-name`
-5. Open a Pull Request
+Metrics: `GET /internal/metrics` with the same header (request/LLM latency p50/p95, error counts).
 
----
+## 🧪 Tests & evals
 
-## 📄 License
+```powershell
+cd palora-backend; .venv\Scripts\python -m pytest -q          # API, memory, proactive, voice
+.venv\Scripts\python evals\eval_memory_retrieval.py            # retrieval recall@6
+.venv\Scripts\python evals\eval_response_quality.py            # LLM-judged reply quality (needs GROQ key)
+cd ..; npx vitest run                                          # frontend unit tests
+npx playwright install chromium; npm run test:e2e              # browser e2e (backend must be running)
+```
 
-This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
+## 🗃️ Data migrations
 
----
+On startup the backend migrates v1 data automatically (embedded chat messages → `messages`, memory format, settings). **Back up your database before the first v2 deploy.**
 
-<div align="center">
+## 🔭 Roadmap
 
-Built with ❤️ by [Yash Chavan](https://github.com/YashChavan05)
-
-*If Palora resonated with you, drop a ⭐ — it helps more than you think.*
-
-</div>
+Video avatar (lip-synced), Hindi/Marathi voice, mobile app, group conversations.

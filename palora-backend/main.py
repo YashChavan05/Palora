@@ -9,6 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from core import metrics
 from core.config import get_settings
 from database import ensure_indexes, get_db
 from routes import account, auth, chats, companions, memories, public, voice
@@ -59,6 +60,9 @@ async def request_context(request: Request, call_next):
         log.exception("Unhandled error [%s] %s %s", rid, request.method, request.url.path)
         response = JSONResponse({"detail": "Something went wrong on our side.", "request_id": rid}, status_code=500)
     response.headers["X-Request-ID"] = rid
+    route = request.scope.get("route")
+    metrics.record(f"http {request.method} {getattr(route, 'path', 'unmatched')}", (time.perf_counter() - start) * 1000,
+                   ok=response.status_code < 500)
     log.info("%s %s %s %.0fms [%s]", request.method, request.url.path, response.status_code,
              (time.perf_counter() - start) * 1000, rid)
     return response

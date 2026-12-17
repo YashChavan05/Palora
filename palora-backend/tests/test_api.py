@@ -264,3 +264,22 @@ def test_v1_migration(db):
     assert db.chats.find_one({"_id": "ch1"})["message_count"] == 2
     assert db.memories.count_documents({"user_id": "u1"}) == 2
     assert all(isinstance(m["_id"], str) for m in db.memories.find())
+
+
+def test_knowledge_base_rag_and_push(client, fake_llm, db):
+    h = signup(client)
+    c = make_companion(client, h)
+    r = client.post(f"/companions/{c['id']}/knowledge", headers=h,
+                    data={"title": "Trip plan", "text": "Goa trip: flight on 3 Jan, staying at Casa Azul in Anjuna."})
+    assert r.status_code == 201 and r.json()["chunks"] == 1
+    docs = client.get(f"/companions/{c['id']}/knowledge", headers=h).json()
+    assert docs[0]["title"] == "Trip plan"
+    chat = client.post("/chats", headers=h, json={"companion_id": c["id"]}).json()
+    send(client, h, chat["id"], "where am I staying on the Goa trip Anjuna?")
+    assert any("Casa Azul" in m["content"] for call in fake_llm.calls for m in call)
+    assert client.post(f"/companions/{c['id']}/knowledge", headers=h, files={"file": ("x.pdf", b"x")}).status_code == 400
+    assert client.delete(f"/companions/{c['id']}/knowledge/{docs[0]['id']}", headers=h).status_code == 200
+    assert "key" in client.get("/push/public-key").json()
+    sub = {"endpoint": "https://push.example/abc", "keys": {"p256dh": "k", "auth": "a"}}
+    assert client.post("/push/subscribe", headers=h, json=sub).status_code == 200
+    assert db.push_subscriptions.count_documents({}) == 1

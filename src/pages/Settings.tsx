@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { api, errMsg, tokenStore, type Settings as S } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { disablePush, enablePush } from "@/lib/push";
 
 const input = "input-3d rounded-lg px-3 py-2 text-sm";
 const Section = ({ title, children }: { title: string; children: ReactNode }) => (
@@ -39,6 +40,10 @@ export default function Settings() {
     if (on && "Notification" in window && (await Notification.requestPermission()) !== "granted")
       return toast.error("Notifications are blocked in your browser settings");
     update({ browser_notifications: on });
+  };
+  const pushToggle = async (on: boolean) => {
+    try { if (on) await enablePush(); else await disablePush(); update({ push_notifications: on }); }
+    catch (e) { toast.error(errMsg(e)); }
   };
   const theme = (dark: boolean) => {
     document.documentElement.classList.toggle("light", !dark);
@@ -115,6 +120,7 @@ export default function Settings() {
               <Switch on={s.quiet_hours_enabled} onChange={(v) => update({ quiet_hours_enabled: v })} />
             </div>
           </Row>
+          <Row label="Push notifications" hint="On this device, even when Palora is closed"><Switch on={s.push_notifications} onChange={pushToggle} /></Row>
           <Row label="Browser notifications" hint="While Palora is open in a tab"><Switch on={s.browser_notifications} onChange={browserNotifs} /></Row>
           <Row label="Hide message previews" hint="Notifications show 'New message' only"><Switch on={s.private_previews} onChange={(v) => update({ private_previews: v })} /></Row>
         </Section>

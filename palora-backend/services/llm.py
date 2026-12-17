@@ -9,6 +9,9 @@ import re
 import threading
 from typing import Iterator
 
+import time
+
+from core import metrics
 from core.config import get_settings
 
 log = logging.getLogger("palora.llm")
@@ -46,6 +49,17 @@ def _extra(model: str, max_tokens: int | None) -> dict:
     return {"max_tokens": max_tokens}
 
 
+def _create(**kw):
+    t = time.perf_counter()
+    try:
+        r = _get_client().chat.completions.create(**kw)
+        metrics.record(f"llm {kw['model']}", (time.perf_counter() - t) * 1000)
+        return r
+    except Exception:
+        metrics.record(f"llm {kw['model']}", ok=False)
+        raise
+
+
 def chat(
     messages: list[dict],
     *,
@@ -55,7 +69,7 @@ def chat(
 ) -> str:
     try:
         model = model or get_settings().llm_model
-        resp = _get_client().chat.completions.create(
+        resp = _create(
             model=model, messages=messages, temperature=temperature, **_extra(model, max_tokens)
         )
     except LLMError:
@@ -78,7 +92,7 @@ def stream(
 ) -> Iterator[str]:
     try:
         model = model or get_settings().llm_model
-        resp = _get_client().chat.completions.create(
+        resp = _create(
             model=model, messages=messages, temperature=temperature, stream=True, **_extra(model, max_tokens)
         )
         for chunk in resp:
@@ -120,7 +134,7 @@ def chat_json(
     for _ in range(2):
         try:
             m = model or get_settings().llm_extract_model
-            resp = _get_client().chat.completions.create(
+            resp = _create(
                 model=m, messages=messages, temperature=temperature,
                 response_format={"type": "json_object"}, **_extra(m, max_tokens),
             )

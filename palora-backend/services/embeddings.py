@@ -109,7 +109,7 @@ def thresholds() -> dict[str, float]:
     """Similarity thresholds tuned per backend (bge scores sit higher than hash scores)."""
     if model_id() == HASH_MODEL_ID:
         return {"duplicate": 0.9, "related": 0.5, "relevant": 0.12}
-    return {"duplicate": 0.93, "related": 0.78, "relevant": 0.6}
+    return {"duplicate": 0.93, "related": 0.78, "relevant": 0.5}
 
 
 def recency_weight(days: float, half_life_days: float = 30.0) -> float:

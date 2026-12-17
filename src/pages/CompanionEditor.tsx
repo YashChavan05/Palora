@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
-import { api, DEFAULT_COMPANION, errMsg, type Companion, type CompanionInput } from "@/lib/api";
+import { api, DEFAULT_COMPANION, errMsg, TEMPLATES, type Companion, type CompanionInput, type KnowledgeDoc } from "@/lib/api";
 
 const RELATIONSHIPS = ["friend", "best friend", "partner", "spouse", "mother", "father", "grandparent", "sibling", "mentor", "child"];
 const TRAITS = ["warm", "funny", "sarcastic", "calm", "energetic", "thoughtful", "adventurous", "caring", "wise", "playful", "honest", "protective"];
@@ -101,10 +101,19 @@ export default function CompanionEditor() {
     <DashboardLayout>
       <div className="p-6 md:p-8 max-w-3xl mx-auto space-y-5 pb-24">
         <h1 className="font-display text-3xl font-bold">{editing ? `Edit ${existing?.name}` : "Create a companion"}</h1>
+        {!editing && (
+          <div className="flex flex-wrap gap-2">
+            <span className="text-sm text-muted-foreground self-center">Start from a template:</span>
+            {TEMPLATES.map((t) => (
+              <button key={t.label} type="button" className="btn-3d-secondary rounded-full px-3 py-1.5 text-sm"
+                onClick={() => setForm({ ...DEFAULT_COMPANION, ...t.data, name: form.name })}>{t.emoji} {t.label}</button>
+            ))}
+          </div>
+        )}
 
         <Section title="Who are they?">
           <div className="grid sm:grid-cols-2 gap-4">
-            <Field label="Name"><input className={input} maxLength={60} value={form.name} onChange={(e) => set("name", e.target.value)} /></Field>
+            <Field label="Name"><input aria-label="Companion name" className={input} maxLength={60} value={form.name} onChange={(e) => set("name", e.target.value)} /></Field>
             <Field label="Relationship to you">
               <input className={input} list="relationships" maxLength={40} value={form.relationship} onChange={(e) => set("relationship", e.target.value)} />
               <datalist id="relationships">{RELATIONSHIPS.map((r) => <option key={r} value={r} />)}</datalist>
@@ -158,6 +167,12 @@ export default function CompanionEditor() {
           </Section>
         )}
 
+        {editing && id && (
+          <Section title="Knowledge base" hint="Notes or .txt/.md documents they can draw on in conversations (trip plans, recipes, study notes…).">
+            <KnowledgeBase companionId={id} />
+          </Section>
+        )}
+
         <Section title="Voice" hint="Upload 30 seconds to 2 minutes of clear speech to clone their voice for calls.">
           {existing?.has_voice && !voice && (
             <div className="flex items-center justify-between text-sm"><span>A cloned voice is active.</span><button onClick={removeVoice} className="text-destructive">Remove voice</button></div>
@@ -188,5 +203,42 @@ export default function CompanionEditor() {
         </div>
       </div>
     </DashboardLayout>
+  );
+}
+
+function KnowledgeBase({ companionId }: { companionId: string }) {
+  const [docs, setDocs] = useState<KnowledgeDoc[]>([]);
+  const [title, setTitle] = useState("");
+  const [text, setText] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => api.knowledge(companionId).then(setDocs).catch((e) => toast.error(errMsg(e)));
+  useEffect(() => { load(); }, [companionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const add = async () => {
+    setBusy(true);
+    try { await api.addKnowledge(companionId, title, text, file); setTitle(""); setText(""); setFile(null); toast.success("Added"); load(); }
+    catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+  };
+  const remove = (doc: string) => api.deleteKnowledge(companionId, doc).then(load).catch((e) => toast.error(errMsg(e)));
+  return (
+    <div className="space-y-3">
+      {docs.map((d) => (
+        <div key={d.id} className="flex items-center justify-between rounded-lg bg-muted/40 px-3 py-2 text-sm">
+          <span>{d.title} <span className="text-muted-foreground">· {d.chunks} part{d.chunks > 1 ? "s" : ""}</span></span>
+          <button type="button" aria-label={`Delete ${d.title}`} onClick={() => remove(d.id)}><X className="w-4 h-4" /></button>
+        </div>
+      ))}
+      <input className="input-3d w-full rounded-lg px-3 py-2 text-sm" placeholder="Title" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />
+      <textarea className="input-3d w-full rounded-lg px-3 py-2 text-sm min-h-24" placeholder="Paste notes here…" value={text} onChange={(e) => setText(e.target.value)} />
+      <div className="flex items-center gap-3">
+        <label className="btn-3d-secondary rounded-lg px-3 py-2 text-sm cursor-pointer flex items-center gap-2">
+          <Upload className="w-4 h-4" />{file ? file.name : "Upload .txt / .md"}
+          <input type="file" accept=".txt,.md,text/plain,text/markdown" className="hidden" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        </label>
+        <button type="button" className="btn-3d rounded-lg px-4 py-2 text-sm flex items-center gap-2" disabled={busy || (!text.trim() && !file)} onClick={add}>
+          {busy && <Loader2 className="w-4 h-4 animate-spin" />}Add to knowledge
+        </button>
+      </div>
+    </div>
   );
 }
