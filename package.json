@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "voice": "cd voice-server && .venv\\Scripts\\python -m uvicorn server:app --port 8100"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",

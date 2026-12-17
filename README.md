@@ -56,6 +56,7 @@ React 18 · Vite · TypeScript · Tailwind · TanStack Query — FastAPI · Mong
 # Frontend
 npm install
 npm run dev                         # http://localhost:8080
+npm run voice                       # voice cloning server on :8100 (separate terminal; see below)
 
 # Backend
 cd palora-backend
