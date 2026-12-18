@@ -60,7 +60,7 @@ class Call:
         turn, spoken = None, []
         try:
             await self.send(type="status", state="thinking")
-            stt = await asyncio.to_thread(voice.transcribe, audio, "utterance.wav")
+            stt = await asyncio.to_thread(voice.transcribe, audio, "utterance.wav", self.companion.get("language") or "English")
             text = stt["text"]
             if not text:
                 await self.send(type="no_speech")
@@ -113,9 +113,9 @@ class Call:
                 heard = (self.heard or "").strip()
                 await asyncio.to_thread(conversation.finalize_turn, self.db, turn, heard, interrupted=True)
             raise
-        except (voice.VoiceError, llm.LLMError) as e:
+        except Exception as e:  # never leave the call hanging, whatever failed
             stop.set()
-            log.warning("Voice turn failed: %s", e)
+            log.warning("Voice turn failed: %s", e, exc_info=not isinstance(e, (voice.VoiceError, llm.LLMError)))
             if turn is not None and spoken:
                 await asyncio.to_thread(conversation.finalize_turn, self.db, turn, " ".join(spoken), interrupted=True)
             await self.send(type="error", detail="I had trouble hearing or answering that. Try again?")

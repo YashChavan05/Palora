@@ -36,7 +36,7 @@ def test_emotion_voice_settings():
 
 
 def test_voice_websocket_turn(client, db, fake_llm, monkeypatch):
-    monkeypatch.setattr(voice, "transcribe", lambda audio, name: {"text": "I had a rough day at work", "duration": 2})
+    monkeypatch.setattr(voice, "transcribe", lambda audio, name, language=None: {"text": "I had a rough day at work", "duration": 2})
     monkeypatch.setattr(voice, "tts", lambda text, vid, vs=None: b"mp3:" + text.encode())
     fake_llm.reply = "Oh no. Tell me what happened? I'm listening."
     h = signup(client)

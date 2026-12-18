@@ -103,8 +103,10 @@ def persona_block(companion: dict, self_facts: list[str] | None = None) -> str:
         lines.append(f"Phrases you sometimes use (sparingly, never every message): {_join(c['catchphrases'])}.")
     if c["topics_to_avoid"]:
         lines.append(f"Avoid bringing up: {_join(c['topics_to_avoid'])}.")
-    if c["language"] and c["language"].lower() != "english":
-        lines.append(f"Speak in {c['language']} unless the user writes in another language.")
+    lang = c["language"] or "English"
+    lines.append(f"Always reply in {lang}, written in its normal script"
+                 + (" (Latin letters), even if the user's message is written in another script or language." if lang.lower() == "english"
+                    else f", unless the user clearly asks for another language."))
     if self_facts:
         lines.append("Things you've said about yourself before (stay consistent with them):")
         lines += [f"- {f}" for f in self_facts]

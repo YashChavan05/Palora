@@ -74,12 +74,19 @@ def prosody(wav_bytes: bytes, words: int | None = None) -> dict:
     return out
 
 
-def transcribe(audio: bytes, filename: str = "audio.wav") -> dict:
+LANG_CODES = {"english": "en", "hindi": "hi", "marathi": "mr", "urdu": "ur", "spanish": "es", "french": "fr",
+              "german": "de", "tamil": "ta", "telugu": "te", "bengali": "bn", "gujarati": "gu"}
+
+
+def transcribe(audio: bytes, filename: str = "audio.wav", language: str | None = "English") -> dict:
+    """Speech to text in the companion's language. Without a fixed language Whisper guesses, and an Indian accent
+    speaking English can come back written in Urdu or Hindi script."""
     from services.llm import _get_client
 
+    code = LANG_CODES.get((language or "english").strip().lower(), "en")
     try:
         r = _get_client().audio.transcriptions.create(file=(filename, audio), model=get_settings().stt_model,
-                                                      response_format="verbose_json", temperature=0)
+                                                      response_format="verbose_json", temperature=0, language=code)
     except Exception as e:
         raise VoiceError(f"Transcription failed: {e}") from e
     text = (getattr(r, "text", "") or "").strip()
